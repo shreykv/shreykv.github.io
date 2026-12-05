@@ -13,12 +13,14 @@ One site, three audiences, one owner (Shrey Vasisht, NC State student).
 - **Portfolio visitors:** recruiters and hiring managers, research and lab contacts, and potential collaborators. They arrive from LinkedIn, GitHub, or a résumé link, usually skimming on desktop between other candidates, and need to judge quickly whether Shrey is credible and worth contacting. No single conversion outranks the others; the goal is a credible professional presence that leads to a message.
 - **Personal hub user:** primarily Shrey himself, signed in, using his own tools (gym log, tournament generator, counters, focus timer, stock screener) in day-to-day life. The stock screener doubles as a portfolio demo and is public: visitors reach `#/personal/screener` without an account and see a visitor nav (Back to Portfolio, Sign in). Every other hub route needs a sign-in. Sign Up stays open so other people can use the tools.
 - **Pour Decisions crews:** groups of friends on a night out, each person on their own phone, standing in a bar, logging drinks with one hand and checking standings between rounds. Today that is Shrey's own crew; the product is built so any group of strangers can pick it up without help.
+- **Beer Olympics hosts & players:** the same party crews running a multi-event games day — drafting teams, scoring events and brackets, and watching a live leaderboard — joined by a six-character code with no accounts.
 
 ## Product Purpose
 
 - **Portfolio (`index.html`):** show Shrey as a product engineer and researcher who builds sensor-driven test systems, embedded prototypes, and data pipelines, and make it easy to reach him.
 - **Personal hub (`personal.html`, `js/`):** a private, synced set of small utility apps Shrey actually uses, and a working proof that he ships software end to end.
 - **Pour Decisions (`pour-decisions/`):** a shared, live drink board and bar crawl tracker. Someone starts a crawl, shares a code, everyone joins and logs what they drink; the board keeps standings, stats, awards, the tab, and a TV mode for a shared screen. Success is a crew using it through a whole night without anyone needing to explain it.
+- **Beer Olympics (`beer-olympics/`) and party hub (`party/`):** a sibling party mini-site for multi-event olympics days (roster, teams, event types, tournament brackets, live standings, medals, recap, TV/spectator links). The party hub is the split landing that routes to Pour Decisions or Beer Olympics. Both stay off the portfolio and are linked only from the personal hub.
 
 ## Positioning
 
@@ -39,6 +41,7 @@ One site, three audiences, one owner (Shrey Vasisht, NC State student).
 - **Routing:** the hub uses hash-based client routing (`#/personal/...`) because GitHub Pages has no server routing; `404.html` exists.
 - **Contact form:** static; it opens the visitor's mail client via `mailto:` rather than posting to a service.
 - **Pour Decisions:** no accounts; anyone with a crawl's code can join and log drinks. Codes are six characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Board sections: the board, the crawl, stats, the tab, recap, crew and settings, TV mode. Theme options: device, dark ("After dark"), light ("Daylight").
+- **Beer Olympics:** no accounts; same code alphabet. Sections: standings (per-event + total table), events (placement / race / manual / tournament), teams (roster separate from draft; random or manual), more (invite QR, awards, recap, TV, spectator). Live sync via `olympics_docs` (see `supabase/olympics_schema.sql`). Anyone with the code can score.
 - **Hub apps:** gym log, tournament generator (single/double elimination, round-robin), counters, focus timer, stock screener (Warren Buffett, Lower Risk, and Balanced Risk strategies, with a performance chart). Gym log and counters export JSON.
 
 ## Brand Commitments
@@ -46,6 +49,7 @@ One site, three audiences, one owner (Shrey Vasisht, NC State student).
 - **Name and identity:** Shrey Vasisht, "Product Engineer • Researcher • Builder." Profiles: LinkedIn `linkedin.com/in/shreyvasisht`, GitHub `github.com/shreykv`, email `shreykv@gmail.com`.
 - **Portfolio voice:** first person, practical, measurement-minded ("prototype → measure → learn → ship"; "If it can't be measured, it can't be improved.").
 - **Pour Decisions** is its own brand: the "Pour **Decisions**" wordmark, a playful crew voice ("You're with the crew." "We'll keep the receipts."), and section names *The Board*, *The Crawl*, *The Race*, *The Mix*, *The Tab*, *Awards*. Its existing implementation is its own visual authority and is not restyled to match the portfolio.
+- **Beer Olympics** is a sibling party brand: the "Beer **Olympics**" wordmark on a green-black scoreboard with medal gold, same zero-setup code voice. It is not restyled to match the portfolio.
 
 ## Evidence on Hand
 
@@ -60,7 +64,7 @@ One site, three audiences, one owner (Shrey Vasisht, NC State student).
 2. **Truth over filler.** Placeholder content stays clearly unfinished rather than dressed up as real work.
 3. **Zero setup at the point of use.** Pour Decisions works from a code alone, and hub tools open straight to the task.
 4. **Built for the real moment.** Design for the actual setting: a recruiter's quick skim, a gym set, a dark bar.
-5. **Each product keeps its own voice.** The portfolio is professional; Pour Decisions is a party; the hub is a utility.
+5. **Each product keeps its own voice.** The portfolio is professional; Pour Decisions and Beer Olympics are party tools with sibling voices; the hub is a utility.
 
 ## Accessibility & Inclusion
 

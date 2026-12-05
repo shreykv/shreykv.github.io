@@ -1,0 +1,946 @@
+/* Beer Olympics live board */
+(function () {
+  var bo = window.BeerOlympics;
+  var params = new URLSearchParams(location.search);
+  var code = bo.cleanCode(params.get('c'));
+  if (!bo.isCode(code)) { location.replace('./'); return; }
+
+  var watchMode = params.get('view') === 'watch';
+  var tvMode = params.get('screen') === 'tv';
+  var canEdit = !watchMode && !tvMode;
+
+  function uid(prefix) { return (prefix || 'x') + '_' + Math.random().toString(36).slice(2, 8); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function ordinal(n) {
+    var s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+  function pointsForPlace(place, pts) {
+    pts = pts || bo.defaultPoints;
+    if (place === 1) return Number(pts.gold) || 0;
+    if (place === 2) return Number(pts.silver) || 0;
+    if (place === 3) return Number(pts.bronze) || 0;
+    return 0;
+  }
+  function toast(msg) {
+    var el = document.getElementById('toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'toast';
+      el.style.cssText = 'position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;padding:10px 14px;border-radius:12px;background:#1a221c;border:1px solid #35433a;color:#fff;font:650 .9rem/1.3 var(--f);max-width:90vw;opacity:0;transition:opacity .2s';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.style.opacity = '1';
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.style.opacity = '0'; }, 2200);
+  }
+
+  var state = {
+    ready: false,
+    sync: 'connecting', // live | offline | solo
+    tab: 'standings',
+    sheet: null,
+    day: { title: '', place: '', teamMode: 'doubles', points: Object.assign({}, bo.defaultPoints) },
+    players: {},
+    teams: {},
+    events: {},
+    draft: {},
+    selected: null
+  };
+
+  var store = null;
+  var unsubs = [];
+
+  function setHealth(ok) {
+    if (store && store.kind === 'local') state.sync = 'solo';
+    else state.sync = ok ? 'live' : 'offline';
+    renderChrome();
+  }
+
+  function bindStore(s) {
+    unsubs.forEach(function (u) { try { u(); } catch (e) {} });
+    unsubs = [];
+    store = s;
+    function ingest(col, rows) {
+      var map = {};
+      rows.forEach(function (r) { map[r.id] = r.data; });
+      if (col === 'meta') {
+        if (map.day) state.day = Object.assign({ points: Object.assign({}, bo.defaultPoints) }, map.day);
+      } else if (col === 'players') state.players = map;
+      else if (col === 'teams') state.teams = map;
+      else if (col === 'events') state.events = map;
+      state.ready = true;
+      render();
+    }
+    ['meta', 'players', 'teams', 'events'].forEach(function (col) {
+      unsubs.push(store.watch(col, function (rows) { ingest(col, rows); }));
+    });
+  }
+
+  var fellBack = false;
+  function fallbackLocal(reason) {
+    if (fellBack) return;
+    fellBack = true;
+    toast(reason || 'Solo mode on this phone — run olympics_schema.sql for live sync');
+    bindStore(BOStore.LocalStore(code));
+    state.sync = 'solo';
+    if (!Object.keys(state.players).length && !state.day.title) {
+      store.set('meta/day', {
+        title: 'Beer Olympics ' + code,
+        place: '',
+        teamMode: 'doubles',
+        points: Object.assign({}, bo.defaultPoints),
+        createdAt: Date.now()
+      });
+    }
+    render();
+  }
+
+  function boot() {
+    var cfg = {
+      url: bo.backend.url,
+      anonKey: bo.backend.anonKey,
+      board: code.toLowerCase(),
+      onHealth: setHealth,
+      onSetupMissing: function () { fallbackLocal('Database not set up yet — solo mode for now'); }
+    };
+    bindStore(BOStore.SupabaseStore(cfg, 2500));
+    bo.rememberDay(code, { title: state.day.title, place: state.day.place });
+  }
+
+  function sortedEvents() {
+    return Object.keys(state.events).map(function (id) {
+      return Object.assign({ id: id }, state.events[id]);
+    }).sort(function (a, b) { return (a.order || 0) - (b.order || 0) || (a.at || 0) - (b.at || 0); });
+  }
+  function sortedTeams() {
+    return Object.keys(state.teams).map(function (id) {
+      return Object.assign({ id: id }, state.teams[id]);
+    }).sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+  }
+  function sortedPlayers() {
+    return Object.keys(state.players).map(function (id) {
+      return Object.assign({ id: id }, state.players[id]);
+    }).sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+  }
+  function teamName(id) {
+    var t = state.teams[id];
+    if (!t) return '—';
+    if (t.n) return t.n;
+    var names = (t.members || []).map(function (pid) { return (state.players[pid] && state.players[pid].n) || '?'; });
+    return names.join(' & ') || 'Team';
+  }
+  function playerName(id) { return (state.players[id] && state.players[id].n) || 'Player'; }
+
+  function eventPointsMap(ev) {
+    var pts = ev.points || state.day.points || bo.defaultPoints;
+    var out = {};
+    sortedTeams().forEach(function (t) { out[t.id] = 0; });
+
+    if (ev.type === 'manual' && ev.pointsAwarded) {
+      Object.keys(ev.pointsAwarded).forEach(function (tid) {
+        out[tid] = Number(ev.pointsAwarded[tid]) || 0;
+      });
+      return out;
+    }
+
+    var placements = ev.placements;
+    if (!placements && ev.type === 'tournament' && ev.bracket) {
+      // Map bracket placements by entrant label → team id
+      var byLabel = {};
+      sortedTeams().forEach(function (t) { byLabel[teamName(t.id)] = t.id; });
+      var raw = BOBracket.placementsFromBracket(ev.bracket, (ev.entrants || []).map(function (id) { return teamName(id); }));
+      placements = {};
+      Object.keys(raw).forEach(function (label) {
+        var tid = byLabel[label];
+        if (tid) placements[tid] = raw[label];
+      });
+    }
+    if (!placements && ev.type === 'race' && ev.scores) {
+      var higher = ev.higherWins !== false;
+      var ranked = Object.keys(ev.scores).sort(function (a, b) {
+        var sa = Number(ev.scores[a]) || 0, sb = Number(ev.scores[b]) || 0;
+        return higher ? sb - sa : sa - sb;
+      });
+      placements = {};
+      ranked.forEach(function (tid, i) { placements[tid] = i + 1; });
+    }
+    if (placements) {
+      Object.keys(placements).forEach(function (tid) {
+        out[tid] = pointsForPlace(Number(placements[tid]), pts);
+      });
+    }
+    return out;
+  }
+
+  function leaderboard() {
+    var events = sortedEvents();
+    var teams = sortedTeams();
+    var rows = teams.map(function (t) {
+      var byEvent = {};
+      var total = 0;
+      events.forEach(function (ev) {
+        var pts = eventPointsMap(ev)[t.id] || 0;
+        byEvent[ev.id] = pts;
+        total += pts;
+      });
+      return { id: t.id, name: teamName(t.id), color: t.color, byEvent: byEvent, total: total };
+    });
+    rows.sort(function (a, b) { return b.total - a.total || a.name.localeCompare(b.name); });
+    return { events: events, rows: rows };
+  }
+
+  function awards() {
+    var lb = leaderboard();
+    var list = [];
+    if (lb.rows[0] && lb.rows[0].total > 0) list.push({ tag: 'Champion', name: lb.rows[0].name, detail: lb.rows[0].total + ' pts' });
+    if (lb.rows[1]) list.push({ tag: 'Silver', name: lb.rows[1].name, detail: lb.rows[1].total + ' pts' });
+    if (lb.rows[2]) list.push({ tag: 'Bronze', name: lb.rows[2].name, detail: lb.rows[2].total + ' pts' });
+
+    var golds = {};
+    sortedEvents().forEach(function (ev) {
+      var map = eventPointsMap(ev);
+      var pts = ev.points || state.day.points || bo.defaultPoints;
+      var gold = Number(pts.gold) || 0;
+      Object.keys(map).forEach(function (tid) {
+        if (map[tid] === gold && gold > 0) golds[tid] = (golds[tid] || 0) + 1;
+      });
+    });
+    var clutchId = Object.keys(golds).sort(function (a, b) { return golds[b] - golds[a]; })[0];
+    if (clutchId && golds[clutchId] > 0) {
+      list.push({ tag: 'Clutch', name: teamName(clutchId), detail: golds[clutchId] + ' gold' + (golds[clutchId] > 1 ? 's' : '') });
+    }
+
+    var scored = {};
+    sortedEvents().forEach(function (ev) {
+      var map = eventPointsMap(ev);
+      Object.keys(map).forEach(function (tid) {
+        if (map[tid] > 0) scored[tid] = (scored[tid] || 0) + 1;
+      });
+    });
+    var consistent = Object.keys(scored).sort(function (a, b) { return scored[b] - scored[a]; })[0];
+    if (consistent && scored[consistent] > 1) {
+      list.push({ tag: 'Consistent', name: teamName(consistent), detail: 'Scored in ' + scored[consistent] + ' events' });
+    }
+    return list;
+  }
+
+  /* ── writes ── */
+  function saveDay(patch) {
+    var next = Object.assign({}, state.day, patch);
+    return store.set('meta/day', next).then(function () {
+      bo.rememberDay(code, { title: next.title, place: next.place });
+    });
+  }
+  function addPlayer(name) {
+    name = String(name || '').trim().slice(0, 40);
+    if (!name) return Promise.reject();
+    var id = uid('p');
+    var colors = bo.playerColors;
+    var color = colors[Object.keys(state.players).length % colors.length];
+    return store.set('players/' + id, { n: name, c: color, at: Date.now() });
+  }
+  function removePlayer(id) {
+    // Also strip from teams
+    var ops = [store.del('players/' + id)];
+    sortedTeams().forEach(function (t) {
+      if ((t.members || []).indexOf(id) >= 0) {
+        var members = t.members.filter(function (m) { return m !== id; });
+        ops.push(store.set('teams/' + t.id, Object.assign({}, state.teams[t.id], { members: members })));
+      }
+    });
+    return Promise.all(ops);
+  }
+  function unassignedPlayers() {
+    var used = {};
+    sortedTeams().forEach(function (t) {
+      (t.members || []).forEach(function (pid) { used[pid] = true; });
+    });
+    return sortedPlayers().filter(function (p) { return !used[p.id]; });
+  }
+  function createTeam(memberIds, name) {
+    var id = uid('t');
+    var colors = bo.playerColors;
+    return store.set('teams/' + id, {
+      n: name || '',
+      members: memberIds.slice(),
+      color: colors[Object.keys(state.teams).length % colors.length],
+      at: Date.now()
+    });
+  }
+  function clearTeams() {
+    return Promise.all(sortedTeams().map(function (t) { return store.del('teams/' + t.id); }));
+  }
+  function randomizeTeams() {
+    var size = state.day.teamMode === 'singles' ? 1 : 2;
+    var pool = BOBracket.shuffle(sortedPlayers().map(function (p) { return p.id; }));
+    return clearTeams().then(function () {
+      var ops = [];
+      for (var i = 0; i < pool.length; i += size) {
+        var members = pool.slice(i, i + size);
+        if (!members.length) continue;
+        var names = members.map(playerName);
+        ops.push(createTeam(members, names.join(' & ')));
+      }
+      return Promise.all(ops);
+    });
+  }
+  function createEvent(data) {
+    var id = uid('e');
+    var order = sortedEvents().length;
+    var ev = Object.assign({
+      n: 'Event',
+      type: 'placement',
+      status: 'pending',
+      order: order,
+      at: Date.now()
+    }, data);
+    return store.set('events/' + id, ev).then(function () { return id; });
+  }
+  function patchEvent(id, patch) {
+    var cur = state.events[id];
+    if (!cur) return Promise.reject();
+    return store.set('events/' + id, Object.assign({}, cur, patch));
+  }
+
+  /* ── sheets ── */
+  function openSheet(name, data) {
+    state.sheet = { name: name, data: data || {} };
+    render();
+  }
+  function closeSheet() {
+    state.sheet = null;
+    state.draft = {};
+    render();
+  }
+
+  /* ── render helpers ── */
+  function syncClass() {
+    if (state.sync === 'live') return 'is-live';
+    if (state.sync === 'offline') return 'is-off';
+    return '';
+  }
+  function syncLabel() {
+    if (state.sync === 'live') return 'Live';
+    if (state.sync === 'solo') return 'Solo';
+    if (state.sync === 'connecting') return '…';
+    return 'Offline';
+  }
+
+  function renderPodium(rows) {
+    var slots = [rows[1], rows[0], rows[2]];
+    var places = [2, 1, 3];
+    return '<div class="podium">' + slots.map(function (r, i) {
+      if (!r) return '<div class="pod"><div class="place">' + ordinal(places[i]) + '</div><div class="name muted">—</div></div>';
+      return '<div class="pod' + (places[i] === 1 ? ' pod--1' : '') + '"><div class="place">' + ordinal(places[i]) + '</div><div class="name">' + esc(r.name) + '</div><div class="pts">' + r.total + '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  function renderLeaderboardTable(lb) {
+    if (!lb.rows.length) {
+      return '<div class="empty"><strong>No teams yet</strong>Add players, then form teams to open the board.</div>';
+    }
+    if (!lb.events.length) {
+      return renderPodium(lb.rows) + '<div class="empty"><strong>Waiting on events</strong>Create an event to start scoring.</div>';
+    }
+    var head = '<th>Team</th>' + lb.events.map(function (e) {
+      return '<th title="' + esc(e.n) + '">' + esc((e.n || 'Event').slice(0, 10)) + '</th>';
+    }).join('') + '<th>Total</th>';
+    var body = lb.rows.map(function (r, idx) {
+      return '<tr><td><b>' + (idx + 1) + '. ' + esc(r.name) + '</b></td>' +
+        lb.events.map(function (e) { return '<td>' + (r.byEvent[e.id] || 0) + '</td>'; }).join('') +
+        '<td class="total">' + r.total + '</td></tr>';
+    }).join('');
+    return renderPodium(lb.rows) + '<div class="table-wrap"><table class="lb"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+  }
+
+  function renderStandings() {
+    var lb = leaderboard();
+    return '<div class="section-head"><div><h2>Standings</h2><p>' + esc(state.day.title || 'Beer Olympics') + (state.day.place ? ' · ' + esc(state.day.place) : '') + '</p></div></div>' +
+      renderLeaderboardTable(lb);
+  }
+
+  function renderEvents() {
+    var list = sortedEvents();
+    var html = '<div class="section-head"><div><h2>Events</h2><p>Placement, race, manual points, or tournament brackets.</p></div>' +
+      (canEdit ? '<button type="button" class="btn btn--gold" data-act="new-event">Add</button>' : '') + '</div>';
+    if (!list.length) {
+      html += '<div class="empty"><strong>No events yet</strong>' + (canEdit ? 'Add flip cup, beer pong, or whatever you\'re playing.' : 'Waiting on the host.') + '</div>';
+      return html;
+    }
+    html += '<div class="list">' + list.map(function (ev) {
+      return '<button type="button" class="card" data-act="open-event" data-id="' + esc(ev.id) + '"><div class="card-row"><h3>' + esc(ev.n) + '</h3><span class="chip chip--' + esc(ev.status || 'pending') + '">' + esc(ev.status || 'pending') + '</span></div><div class="muted">' + esc(ev.type) + (ev.bracketType ? ' · ' + esc(ev.bracketType) : '') + '</div></button>';
+    }).join('') + '</div>';
+    return html;
+  }
+
+  function renderTeams() {
+    var players = sortedPlayers();
+    var teams = sortedTeams();
+    var free = unassignedPlayers();
+    var html = '<div class="section-head"><div><h2>Teams</h2><p>Roster first, then draft duos or singles.</p></div></div>';
+
+    html += '<h3 style="margin:0 0 8px;font:800 1rem/1.2 var(--f)">Roster</h3>';
+    if (canEdit) {
+      html += '<form id="add-player-form" class="btn-row" style="margin-bottom:12px"><input name="name" placeholder="Player name" maxlength="40" required style="flex:2"><button class="btn btn--gold" style="flex:1">Add</button></form>';
+    }
+    if (!players.length) html += '<div class="empty"><strong>Add your crew</strong>Names first — teams come next.</div>';
+    else {
+      html += '<div class="list" style="margin-bottom:18px">' + players.map(function (p) {
+        return '<div class="row"><span class="dot" style="background:' + esc(p.c || '#f0c14a') + '"></span><div class="grow"><b>' + esc(p.n) + '</b></div>' +
+          (canEdit ? '<button type="button" class="icon-btn" data-act="del-player" data-id="' + esc(p.id) + '" aria-label="Remove">✕</button>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+
+    html += '<div class="section-head" style="margin-top:8px"><div><h2 style="font-size:1.15rem">Draft</h2><p>Mode: ' + esc(state.day.teamMode || 'doubles') + '</p></div></div>';
+    if (canEdit) {
+      html += '<div class="btn-row" style="margin-bottom:12px">' +
+        '<button type="button" class="btn btn--gold" data-act="random-teams">Random teams</button>' +
+        '<button type="button" class="btn btn--ghost" data-act="build-teams">Build teams</button>' +
+        '<button type="button" class="btn btn--ghost" data-act="toggle-mode">' + (state.day.teamMode === 'singles' ? 'Switch to duos' : 'Switch to singles') + '</button>' +
+        (teams.length ? '<button type="button" class="btn btn--danger" data-act="clear-teams">Clear</button>' : '') +
+        '</div>';
+    }
+    if (!teams.length) html += '<div class="empty"><strong>No teams</strong>Randomize or build from the roster.</div>';
+    else {
+      html += '<div class="list">' + teams.map(function (t) {
+        var members = (t.members || []).map(playerName).join(' · ');
+        return '<div class="row"><span class="dot" style="background:' + esc(t.color || '#f0c14a') + '"></span><div class="grow"><b>' + esc(teamName(t.id)) + '</b><small>' + esc(members) + '</small></div>' +
+          (canEdit ? '<button type="button" class="icon-btn" data-act="del-team" data-id="' + esc(t.id) + '" aria-label="Remove team">✕</button>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    if (free.length && teams.length) {
+      html += '<p class="muted" style="margin-top:12px">Unassigned: ' + free.map(function (p) { return esc(p.n); }).join(', ') + '</p>';
+    }
+    return html;
+  }
+
+  function renderMore() {
+    var html = '<div class="section-head"><div><h2>More</h2><p>Invite the crew, awards, and recap.</p></div></div><div class="list">';
+    html += '<button type="button" class="card" data-act="invite"><div class="card-row"><h3>Invite & QR</h3></div><div class="muted">Code, spectator link, TV board</div></button>';
+    html += '<button type="button" class="card" data-act="awards"><div class="card-row"><h3>Medals & awards</h3></div><div class="muted">Podium plus clutch / consistent</div></button>';
+    html += '<button type="button" class="card" data-act="recap"><div class="card-row"><h3>Recap</h3></div><div class="muted">End-of-night summary to copy</div></button>';
+    html += '<a class="card" href="' + esc(bo.boardURL(code, { screen: 'tv' })) + '"><div class="card-row"><h3>TV scoreboard</h3></div><div class="muted">Full-bleed standings for a shared screen</div></a>';
+    html += '<a class="card" href="' + esc(bo.boardURL(code, { view: 'watch' })) + '"><div class="card-row"><h3>Spectator link</h3></div><div class="muted">Read-only standings for guests</div></a>';
+    if (canEdit) {
+      html += '<button type="button" class="card" data-act="edit-day"><div class="card-row"><h3>Day settings</h3></div><div class="muted">Name, place, medal points</div></button>';
+    }
+    html += '<a class="card" href="./"><div class="card-row"><h3>Leave board</h3></div></a>';
+    html += '</div>';
+    return html;
+  }
+
+  function renderEventSheet(ev) {
+    if (!ev) return '';
+    var ptsMap = eventPointsMap(ev);
+    var html = '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>' + esc(ev.n) + '</h2><p class="muted">' + esc(ev.type) + ' · ' + esc(ev.status || 'pending') + '</p></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>';
+
+    if (canEdit) {
+      html += '<div class="btn-row" style="margin-bottom:14px">';
+      if (ev.status !== 'live') html += '<button type="button" class="btn btn--gold" data-act="set-status" data-id="' + esc(ev.id) + '" data-status="live">Set live</button>';
+      if (ev.status !== 'done') html += '<button type="button" class="btn btn--ghost" data-act="set-status" data-id="' + esc(ev.id) + '" data-status="done">Mark done</button>';
+      html += '<button type="button" class="btn btn--ghost" data-act="rename-event" data-id="' + esc(ev.id) + '">Rename</button>';
+      html += '<button type="button" class="btn btn--danger" data-act="del-event" data-id="' + esc(ev.id) + '">Delete</button>';
+      html += '</div>';
+    }
+
+    if (ev.type === 'tournament') {
+      html += renderTournament(ev);
+    } else if (ev.type === 'placement') {
+      html += renderPlacementForm(ev);
+    } else if (ev.type === 'race') {
+      html += renderRaceForm(ev);
+    } else if (ev.type === 'manual') {
+      html += renderManualForm(ev);
+    }
+
+    html += '<h3 style="margin:18px 0 8px;font:800 1rem var(--f)">Points from this event</h3><div class="list">';
+    sortedTeams().forEach(function (t) {
+      html += '<div class="row"><div class="grow"><b>' + esc(teamName(t.id)) + '</b></div><b style="color:var(--gold)">' + (ptsMap[t.id] || 0) + '</b></div>';
+    });
+    html += '</div>';
+    return html;
+  }
+
+  function renderTournament(ev) {
+    var html = '';
+    if (!ev.bracket) {
+      if (!canEdit) return '<div class="empty">Bracket not started.</div>';
+      if (sortedTeams().length < 2) return '<div class="empty"><strong>Need 2+ teams</strong>Draft teams before generating a bracket.</div>';
+      html += '<div class="field"><span>Bracket type</span><div class="seg" id="br-type"><button type="button" class="is-on" data-br="single-elimination">Single elim</button><button type="button" data-br="round-robin">Round robin</button></div></div>';
+      html += '<button type="button" class="btn btn--gold btn--block" data-act="gen-bracket" data-id="' + esc(ev.id) + '">Generate bracket</button>';
+      return html;
+    }
+    var bracket = ev.bracket;
+    (bracket.rounds || []).forEach(function (round, ri) {
+      html += '<h3 style="margin:14px 0 8px;font:800 .9rem var(--f)">' + esc(BOBracket.roundLabel(bracket, ri)) + '</h3>';
+      round.forEach(function (match) {
+        var p1 = match.player1, p2 = match.player2;
+        var ready = p1 && p2 && p1 !== 'TBD' && p2 !== 'TBD' && p1 !== 'BYE' && p2 !== 'BYE';
+        html += '<div class="match" style="margin-bottom:8px">';
+        html += '<button type="button" class="' + (match.winner === p1 ? 'is-winner' : '') + '" data-act="match-win" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '" data-winner="' + esc(p1) + '" ' + (!canEdit || !ready || p1 === 'BYE' ? 'disabled' : '') + '>' + esc(p1) + '</button>';
+        html += '<div class="vs">VS</div>';
+        html += '<button type="button" class="' + (match.winner === p2 ? 'is-winner' : '') + '" data-act="match-win" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '" data-winner="' + esc(p2) + '" ' + (!canEdit || !ready || p2 === 'BYE' ? 'disabled' : '') + '>' + esc(p2) + '</button>';
+        html += '</div>';
+        if (canEdit && match.winner) {
+          html += '<button type="button" class="btn btn--ghost btn--block" style="margin-bottom:10px;min-height:40px" data-act="match-clear" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '">Clear result</button>';
+        }
+      });
+    });
+    var champ = BOBracket.champion(bracket);
+    if (champ) {
+      html += '<div class="empty" style="margin-top:12px"><strong>Champion: ' + esc(champ) + '</strong>';
+      if (canEdit) html += '<button type="button" class="btn btn--gold btn--block" style="margin-top:12px" data-act="apply-medals" data-id="' + esc(ev.id) + '">Apply medal points & finish</button>';
+      html += '</div>';
+    }
+    return html;
+  }
+
+  function renderPlacementForm(ev) {
+    var placements = Object.assign({}, ev.placements || {});
+    var html = '<p class="muted">Tap a place for each team. Gold / silver / bronze use the day\'s point values.</p>';
+    sortedTeams().forEach(function (t) {
+      var cur = placements[t.id] || '';
+      html += '<div class="field"><span>' + esc(teamName(t.id)) + '</span><div class="seg">';
+      [1, 2, 3, 0].forEach(function (place) {
+        var label = place === 0 ? '—' : ordinal(place);
+        var on = (place === 0 && !cur) || Number(cur) === place;
+        html += '<button type="button" class="' + (on ? 'is-on' : '') + '" data-act="set-place" data-eid="' + esc(ev.id) + '" data-tid="' + esc(t.id) + '" data-place="' + place + '" ' + (!canEdit ? 'disabled' : '') + '>' + label + '</button>';
+      });
+      html += '</div></div>';
+    });
+    return html;
+  }
+
+  function renderRaceForm(ev) {
+    var scores = Object.assign({}, ev.scores || {});
+    var html = '<p class="muted">Enter scores. Higher wins for medals (flip with settings later if needed).</p><form id="race-form">';
+    sortedTeams().forEach(function (t) {
+      html += '<label class="field"><span>' + esc(teamName(t.id)) + '</span><input type="number" step="any" name="' + esc(t.id) + '" value="' + esc(scores[t.id] != null ? scores[t.id] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+    });
+    if (canEdit) html += '<button class="btn btn--gold btn--block" data-eid="' + esc(ev.id) + '">Save scores</button>';
+    html += '</form>';
+    return html;
+  }
+
+  function renderManualForm(ev) {
+    var awarded = Object.assign({}, ev.pointsAwarded || {});
+    var html = '<p class="muted">Type points for each team.</p><form id="manual-form">';
+    sortedTeams().forEach(function (t) {
+      html += '<label class="field"><span>' + esc(teamName(t.id)) + '</span><input type="number" step="any" name="' + esc(t.id) + '" value="' + esc(awarded[t.id] != null ? awarded[t.id] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+    });
+    if (canEdit) html += '<button class="btn btn--gold btn--block" data-eid="' + esc(ev.id) + '">Save points</button>';
+    html += '</form>';
+    return html;
+  }
+
+  function renderBuildTeamsSheet() {
+    var size = state.day.teamMode === 'singles' ? 1 : 2;
+    var draft = state.draft;
+    if (!draft.pool) {
+      draft.pool = unassignedPlayers().map(function (p) { return p.id; });
+      draft.teams = sortedTeams().map(function (t) {
+        return { id: t.id, members: (t.members || []).slice(), name: t.n || '' };
+      });
+    }
+    var html = '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>Build teams</h2><p class="muted">Tap a player, then tap a team (or New). ' + size + ' per team.</p></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>';
+    html += '<div class="field"><span>Unassigned</span><div class="pool" id="pool">';
+    draft.pool.forEach(function (pid) {
+      var on = draft.selected === pid ? ' style="outline:2px solid var(--gold)"' : '';
+      html += '<button type="button" class="pill" data-act="pick-player" data-id="' + esc(pid) + '"' + on + '>' + esc(playerName(pid)) + '</button>';
+    });
+    if (!draft.pool.length) html += '<span class="muted">All assigned</span>';
+    html += '</div></div>';
+
+    html += '<div class="list">';
+    (draft.teams || []).forEach(function (t, idx) {
+      html += '<button type="button" class="team-box" data-act="drop-team" data-idx="' + idx + '"><h4>' + esc(t.name || ('Team ' + (idx + 1))) + '</h4><div class="pool">';
+      (t.members || []).forEach(function (pid) {
+        html += '<span class="pill">' + esc(playerName(pid)) + ' <button type="button" data-act="undraft" data-idx="' + idx + '" data-id="' + esc(pid) + '" aria-label="Remove">×</button></span>';
+      });
+      html += '</div></button>';
+    });
+    html += '</div>';
+    html += '<div class="btn-row" style="margin-top:14px"><button type="button" class="btn btn--ghost" data-act="draft-new-team">New team</button><button type="button" class="btn btn--gold" data-act="save-draft-teams">Save teams</button></div>';
+    return html;
+  }
+
+  function renderInviteSheet() {
+    var joinUrl = location.origin + location.pathname.replace(/board\.html.*/, '') + '?c=' + encodeURIComponent(code);
+    // Prefer board URL for QR so they land on the live board
+    var boardUrl = location.origin + location.pathname + '?c=' + encodeURIComponent(code);
+    var watchUrl = location.origin + location.pathname + '?c=' + encodeURIComponent(code) + '&view=watch';
+    var tvUrl = location.origin + location.pathname + '?c=' + encodeURIComponent(code) + '&screen=tv';
+    var qr = 'https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(boardUrl);
+    return '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>Invite</h2><p class="muted">Anyone with the code can join and score.</p></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>' +
+      '<div class="invite-code">' + esc(code) + '</div>' +
+      '<div class="qr"><img alt="QR code" width="200" height="200" src="' + esc(qr) + '"></div>' +
+      '<div class="btn-row"><button type="button" class="btn btn--gold" data-act="copy" data-text="' + esc(boardUrl) + '">Copy board link</button>' +
+      '<button type="button" class="btn btn--ghost" data-act="copy" data-text="' + esc(watchUrl) + '">Copy spectator</button>' +
+      '<button type="button" class="btn btn--ghost" data-act="copy" data-text="' + esc(tvUrl) + '">Copy TV</button></div>';
+  }
+
+  function renderAwardsSheet() {
+    var list = awards();
+    var html = '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>Medals & awards</h2></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>';
+    if (!list.length) return html + '<div class="empty">Score some events to unlock awards.</div>';
+    html += '<div class="list">' + list.map(function (a) {
+      return '<div class="award"><div><div class="tag">' + esc(a.tag) + '</div><b>' + esc(a.name) + '</b><small>' + esc(a.detail) + '</small></div></div>';
+    }).join('') + '</div>';
+    return html;
+  }
+
+  function renderRecapSheet() {
+    var lb = leaderboard();
+    var lines = [];
+    lines.push((state.day.title || 'Beer Olympics') + (state.day.place ? ' @ ' + state.day.place : ''));
+    lines.push('Code ' + code);
+    lines.push('');
+    lb.rows.forEach(function (r, i) {
+      lines.push((i + 1) + '. ' + r.name + ' — ' + r.total + ' pts');
+    });
+    var text = lines.join('\n');
+    var html = '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>Recap</h2></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>';
+    html += renderPodium(lb.rows);
+    html += '<pre style="white-space:pre-wrap;background:var(--s2);padding:14px;border-radius:12px;border:1px solid var(--line);font:500 .9rem/1.45 var(--mono)">' + esc(text) + '</pre>';
+    html += '<button type="button" class="btn btn--gold btn--block" data-act="copy" data-text="' + esc(text) + '">Copy recap</button>';
+    return html;
+  }
+
+  function renderNewEventSheet() {
+    var d = state.draft;
+    if (!d.type) d.type = 'placement';
+    return '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>New event</h2></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>' +
+      '<form id="new-event-form">' +
+      '<label class="field"><span>Name</span><input name="n" required maxlength="60" placeholder="Flip cup" value="' + esc(d.n || '') + '"></label>' +
+      '<div class="field"><span>Type</span><div class="seg" id="new-type">' +
+      [['placement', 'Placement'], ['race', 'Race'], ['manual', 'Manual'], ['tournament', 'Tournament']].map(function (pair) {
+        return '<button type="button" class="' + (d.type === pair[0] ? 'is-on' : '') + '" data-type="' + pair[0] + '">' + pair[1] + '</button>';
+      }).join('') +
+      '</div></div>' +
+      (d.type === 'tournament' ? '<div class="field"><span>Bracket</span><div class="seg" id="new-br">' +
+        '<button type="button" class="' + ((d.bracketType || 'single-elimination') === 'single-elimination' ? 'is-on' : '') + '" data-br="single-elimination">Single elim</button>' +
+        '<button type="button" class="' + (d.bracketType === 'round-robin' ? 'is-on' : '') + '" data-br="round-robin">Round robin</button></div></div>' : '') +
+      '<button class="btn btn--gold btn--block">Create event</button></form>';
+  }
+
+  function renderEditDaySheet() {
+    var p = state.day.points || bo.defaultPoints;
+    return '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>Day settings</h2></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>' +
+      '<form id="day-form">' +
+      '<label class="field"><span>Name</span><input name="title" required maxlength="60" value="' + esc(state.day.title || '') + '"></label>' +
+      '<label class="field"><span>Place</span><input name="place" maxlength="60" value="' + esc(state.day.place || '') + '"></label>' +
+      '<label class="field"><span>Gold points</span><input name="gold" type="number" value="' + esc(p.gold) + '"></label>' +
+      '<label class="field"><span>Silver points</span><input name="silver" type="number" value="' + esc(p.silver) + '"></label>' +
+      '<label class="field"><span>Bronze points</span><input name="bronze" type="number" value="' + esc(p.bronze) + '"></label>' +
+      '<button class="btn btn--gold btn--block">Save</button></form>';
+  }
+
+  function renderSheet() {
+    if (!state.sheet) return '';
+    var name = state.sheet.name;
+    var body = '';
+    if (name === 'event') body = renderEventSheet(Object.assign({ id: state.sheet.data.id }, state.events[state.sheet.data.id]));
+    else if (name === 'invite') body = renderInviteSheet();
+    else if (name === 'awards') body = renderAwardsSheet();
+    else if (name === 'recap') body = renderRecapSheet();
+    else if (name === 'new-event') body = renderNewEventSheet();
+    else if (name === 'build-teams') body = renderBuildTeamsSheet();
+    else if (name === 'edit-day') body = renderEditDaySheet();
+    return '<div class="sheet" data-act="backdrop"><div class="sheet-panel" data-stop="1">' + body + '</div></div>';
+  }
+
+  function renderTV() {
+    var lb = leaderboard();
+    return '<div class="tv"><div class="tv-head"><div><div class="wm"><span>Beer</span><b>Olympics</b></div><h1>' + esc(state.day.title || 'Beer Olympics') + '</h1></div><div class="code-pill">' + esc(code) + '</div></div>' +
+      renderLeaderboardTable(lb) + '</div>';
+  }
+
+  function renderChrome() {
+    var sync = document.getElementById('sync-pill');
+    if (sync) {
+      sync.className = 'sync ' + syncClass();
+      sync.innerHTML = '<i></i>' + syncLabel();
+    }
+  }
+
+  function render() {
+    var root = document.getElementById('app');
+    if (tvMode) {
+      root.className = 'app is-tv';
+      root.innerHTML = renderTV();
+      document.title = (state.day.title || 'Beer Olympics') + ' · TV';
+      return;
+    }
+
+    var body = '';
+    if (state.tab === 'standings') body = renderStandings();
+    else if (state.tab === 'events') body = renderEvents();
+    else if (state.tab === 'teams') body = renderTeams();
+    else body = renderMore();
+
+    var watchBanner = watchMode ? '<p class="muted" style="margin:0 0 10px">Spectator mode — scoring is off on this link.</p>' : '';
+
+    root.className = 'app';
+    root.innerHTML =
+      '<header class="top"><h1 class="wm"><span>Beer</span><b>Olympics</b></h1><div class="top-meta"><span class="code-pill">' + esc(code) + '</span><span class="sync ' + syncClass() + '" id="sync-pill"><i></i>' + syncLabel() + '</span></div></header>' +
+      '<main class="main">' + watchBanner + body + '</main>' +
+      '<nav class="tabbar" aria-label="Sections">' +
+      [
+        ['standings', 'Standings', '<path d="M4 20h16"/><path d="M7 16V9"/><path d="M12 16V4"/><path d="M17 16v-5"/>'],
+        ['events', 'Events', '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/>'],
+        ['teams', 'Teams', '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'],
+        ['more', 'More', '<circle cx="12" cy="5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="19" r="1" fill="currentColor"/>']
+      ].map(function (t) {
+        return '<button type="button" class="tab' + (state.tab === t[0] ? ' is-on' : '') + '" data-tab="' + t[0] + '"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + t[2] + '</svg>' + t[1] + '</button>';
+      }).join('') + '</nav>' +
+      (canEdit ? '<button type="button" class="fab" data-act="fab-score" aria-label="Score">Score</button>' : '') +
+      renderSheet();
+
+    document.title = (state.day.title || 'Beer Olympics') + (watchMode ? ' · Watch' : '');
+    bo.rememberDay(code, { title: state.day.title, place: state.day.place });
+  }
+
+  /* ── events ── */
+  document.getElementById('app').addEventListener('click', function (e) {
+    var tab = e.target.closest('[data-tab]');
+    if (tab) { state.tab = tab.getAttribute('data-tab'); closeSheet(); return; }
+
+    var el = e.target.closest('[data-act]');
+    if (!el) {
+      if (e.target.classList.contains('sheet')) closeSheet();
+      return;
+    }
+    if (el.closest('[data-stop]') && el.getAttribute('data-act') === 'backdrop') return;
+
+    var act = el.getAttribute('data-act');
+    var id = el.getAttribute('data-id');
+
+    if (act === 'close-sheet' || act === 'backdrop') { closeSheet(); return; }
+    if (act === 'invite') { openSheet('invite'); return; }
+    if (act === 'awards') { openSheet('awards'); return; }
+    if (act === 'recap') { openSheet('recap'); return; }
+    if (act === 'edit-day') { openSheet('edit-day'); return; }
+    if (act === 'new-event') { state.draft = { type: 'placement', bracketType: 'single-elimination' }; openSheet('new-event'); return; }
+    if (act === 'open-event') { openSheet('event', { id: id }); return; }
+    if (act === 'build-teams') { state.draft = {}; openSheet('build-teams'); return; }
+    if (act === 'copy') {
+      var text = el.getAttribute('data-text') || '';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { toast('Copied'); }).catch(function () { window.prompt('Copy:', text); });
+      } else window.prompt('Copy:', text);
+      return;
+    }
+
+    if (!canEdit && ['del-player', 'del-team', 'random-teams', 'clear-teams', 'toggle-mode', 'set-status', 'match-win', 'fab-score'].indexOf(act) >= 0) return;
+
+    if (act === 'fab-score') {
+      var live = sortedEvents().find(function (ev) { return ev.status === 'live'; }) || sortedEvents()[0];
+      if (!live) { state.tab = 'events'; state.draft = { type: 'placement' }; openSheet('new-event'); return; }
+      openSheet('event', { id: live.id });
+      return;
+    }
+    if (act === 'del-player') {
+      if (confirm('Remove ' + playerName(id) + '?')) removePlayer(id); return;
+    }
+    if (act === 'del-team') {
+      if (confirm('Remove this team?')) store.del('teams/' + id); return;
+    }
+    if (act === 'clear-teams') {
+      if (confirm('Clear all teams? Players stay on the roster.')) clearTeams(); return;
+    }
+    if (act === 'random-teams') {
+      if (sortedPlayers().length < 1) { toast('Add players first'); return; }
+      randomizeTeams().then(function () { toast('Teams randomized'); }); return;
+    }
+    if (act === 'toggle-mode') {
+      saveDay({ teamMode: state.day.teamMode === 'singles' ? 'doubles' : 'singles' }); return;
+    }
+    if (act === 'set-status') {
+      patchEvent(id, { status: el.getAttribute('data-status') }); return;
+    }
+    if (act === 'rename-event') {
+      var name = prompt('Event name', state.events[id] && state.events[id].n);
+      if (name) patchEvent(id, { n: name.trim().slice(0, 60) }); return;
+    }
+    if (act === 'del-event') {
+      if (confirm('Delete this event?')) { store.del('events/' + id); closeSheet(); } return;
+    }
+    if (act === 'set-place') {
+      var eid = el.getAttribute('data-eid');
+      var tid = el.getAttribute('data-tid');
+      var place = Number(el.getAttribute('data-place'));
+      var ev = state.events[eid];
+      var placements = Object.assign({}, (ev && ev.placements) || {});
+      if (place === 0) delete placements[tid];
+      else placements[tid] = place;
+      patchEvent(eid, { placements: placements, status: ev.status === 'pending' ? 'live' : ev.status });
+      return;
+    }
+    if (act === 'gen-bracket') {
+      var panel = el.closest('.sheet-panel');
+      var brType = 'single-elimination';
+      var on = panel && panel.querySelector('#br-type .is-on');
+      if (on) brType = on.getAttribute('data-br');
+      var entrants = sortedTeams().map(function (t) { return t.id; });
+      var labels = entrants.map(teamName);
+      var bracket = BOBracket.generateBracket(labels, brType, 'random');
+      patchEvent(id, { bracket: bracket, bracketType: brType, entrants: entrants, status: 'live' });
+      return;
+    }
+    if (act === 'match-win') {
+      var eid = el.getAttribute('data-eid');
+      var mid = el.getAttribute('data-mid');
+      var winner = el.getAttribute('data-winner');
+      var ev = state.events[eid];
+      if (!ev || !ev.bracket) return;
+      var bracket = JSON.parse(JSON.stringify(ev.bracket));
+      BOBracket.recordResult(bracket, mid, winner);
+      patchEvent(eid, { bracket: bracket });
+      return;
+    }
+    if (act === 'match-clear') {
+      var eid = el.getAttribute('data-eid');
+      var mid = el.getAttribute('data-mid');
+      var ev = state.events[eid];
+      var bracket = JSON.parse(JSON.stringify(ev.bracket));
+      BOBracket.clearResult(bracket, mid);
+      patchEvent(eid, { bracket: bracket });
+      return;
+    }
+    if (act === 'apply-medals') {
+      var ev = state.events[id];
+      var byLabel = {};
+      (ev.entrants || []).forEach(function (tid) { byLabel[teamName(tid)] = tid; });
+      var raw = BOBracket.placementsFromBracket(ev.bracket, (ev.entrants || []).map(teamName));
+      var placements = {};
+      Object.keys(raw).forEach(function (label) {
+        if (byLabel[label]) placements[byLabel[label]] = raw[label];
+      });
+      patchEvent(id, { placements: placements, status: 'done' }).then(function () { toast('Medal points applied'); });
+      return;
+    }
+    if (act === 'pick-player') {
+      state.draft.selected = id;
+      render(); return;
+    }
+    if (act === 'draft-new-team') {
+      state.draft.teams = state.draft.teams || [];
+      state.draft.teams.push({ members: [], name: '' });
+      render(); return;
+    }
+    if (act === 'drop-team') {
+      var idx = Number(el.getAttribute('data-idx'));
+      var d = state.draft;
+      if (!d.selected) { toast('Pick a player first'); return; }
+      var size = state.day.teamMode === 'singles' ? 1 : 2;
+      var team = d.teams[idx];
+      if (team.members.length >= size) { toast('Team is full'); return; }
+      team.members.push(d.selected);
+      d.pool = d.pool.filter(function (p) { return p !== d.selected; });
+      team.name = team.members.map(playerName).join(' & ');
+      d.selected = null;
+      render(); return;
+    }
+    if (act === 'undraft') {
+      var idx = Number(el.getAttribute('data-idx'));
+      var pid = el.getAttribute('data-id');
+      var team = state.draft.teams[idx];
+      team.members = team.members.filter(function (m) { return m !== pid; });
+      team.name = team.members.map(playerName).join(' & ');
+      state.draft.pool.push(pid);
+      render(); return;
+    }
+    if (act === 'save-draft-teams') {
+      var d = state.draft;
+      clearTeams().then(function () {
+        return Promise.all((d.teams || []).filter(function (t) { return t.members.length; }).map(function (t) {
+          return createTeam(t.members, t.name);
+        }));
+      }).then(function () { closeSheet(); toast('Teams saved'); });
+      return;
+    }
+  });
+
+  document.getElementById('app').addEventListener('submit', function (e) {
+    var form = e.target;
+    if (form.id === 'add-player-form') {
+      e.preventDefault();
+      var name = form.name.value;
+      addPlayer(name).then(function () { form.reset(); toast('Added'); }).catch(function () {});
+      return;
+    }
+    if (form.id === 'new-event-form') {
+      e.preventDefault();
+      var n = form.n.value.trim();
+      var type = state.draft.type || 'placement';
+      var data = { n: n, type: type };
+      if (type === 'tournament') data.bracketType = state.draft.bracketType || 'single-elimination';
+      createEvent(data).then(function (id) { openSheet('event', { id: id }); toast('Event created'); });
+      return;
+    }
+    if (form.id === 'day-form') {
+      e.preventDefault();
+      saveDay({
+        title: form.title.value.trim(),
+        place: form.place.value.trim(),
+        points: {
+          gold: Number(form.gold.value) || 0,
+          silver: Number(form.silver.value) || 0,
+          bronze: Number(form.bronze.value) || 0
+        }
+      }).then(function () { closeSheet(); toast('Saved'); });
+      return;
+    }
+    if (form.id === 'race-form') {
+      e.preventDefault();
+      var eid = form.querySelector('[data-eid]') ? form.querySelector('button').getAttribute('data-eid') : (state.sheet && state.sheet.data.id);
+      // button has data-eid
+      var btn = form.querySelector('button.btn');
+      eid = btn && btn.getAttribute('data-eid');
+      var scores = {};
+      Array.prototype.forEach.call(form.elements, function (inp) {
+        if (inp.name && inp.type === 'number' && inp.value !== '') scores[inp.name] = Number(inp.value);
+      });
+      patchEvent(eid, { scores: scores, status: 'live' }).then(function () { toast('Scores saved'); });
+      return;
+    }
+    if (form.id === 'manual-form') {
+      e.preventDefault();
+      var btn = form.querySelector('button.btn');
+      var eid = btn && btn.getAttribute('data-eid');
+      var awarded = {};
+      Array.prototype.forEach.call(form.elements, function (inp) {
+        if (inp.name && inp.type === 'number' && inp.value !== '') awarded[inp.name] = Number(inp.value);
+      });
+      patchEvent(eid, { pointsAwarded: awarded, status: 'live' }).then(function () { toast('Points saved'); });
+      return;
+    }
+  });
+
+  document.getElementById('app').addEventListener('click', function (e) {
+    var typeBtn = e.target.closest('#new-type [data-type]');
+    if (typeBtn) {
+      state.draft.type = typeBtn.getAttribute('data-type');
+      render();
+      return;
+    }
+    var brBtn = e.target.closest('#new-br [data-br], #br-type [data-br]');
+    if (brBtn) {
+      var parent = brBtn.parentElement;
+      parent.querySelectorAll('[data-br]').forEach(function (b) { b.classList.remove('is-on'); });
+      brBtn.classList.add('is-on');
+      if (parent.id === 'new-br') state.draft.bracketType = brBtn.getAttribute('data-br');
+      return;
+    }
+  });
+
+  // Initial paint + boot
+  render();
+  boot();
+})();

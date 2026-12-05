@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beer Olympics · Start or join a day</title>
+<meta name="description" content="Create a Beer Olympics day, draft teams, run events, and watch the live leaderboard.">
+<meta name="theme-color" content="#0a120e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Beer Olympics">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="preload" href="../pour-decisions/fonts/mona-sans-latin.5ea3740633.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:"Mona Sans";font-style:normal;font-weight:200 900;font-stretch:75% 125%;font-display:swap;src:url(../pour-decisions/fonts/mona-sans-latin-ext.5658cdeea6.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Mona Sans";font-style:normal;font-weight:200 900;font-stretch:75% 125%;font-display:swap;src:url(../pour-decisions/fonts/mona-sans-latin.5ea3740633.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Martian Mono";font-style:normal;font-weight:100 800;font-stretch:75% 112.5%;font-display:swap;src:url(../pour-decisions/fonts/martian-mono-latin.f9c1655c2c.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root {
+  color-scheme: dark;
+  --bg: #050806; --s1: #0e1410; --s2: #161c18; --s3: #1f2822;
+  --line: #243028; --line-2: #35433a; --line-3: #5c6f62;
+  --ink: #fff; --ink-2: #e0e6e2; --ink-3: #a8b5ad; --ink-4: #7a8a80;
+  --gold: #f0c14a; --gold-hi: #ffd666; --gold-soft: rgba(240,193,74,.14); --gold-line: rgba(240,193,74,.55);
+  --red: #ff867c;
+  --f-sans: "Mona Sans", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  --f-mono: "Martian Mono", ui-monospace, Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.2, .9, .25, 1);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  min-height: 100vh; min-height: 100dvh;
+  display: grid; place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  background: radial-gradient(60rem 30rem at 50% -10%, rgba(240,193,74,.1), transparent 58%), radial-gradient(40rem 24rem at 100% 0%, rgba(46,120,72,.12), transparent 45%), var(--bg);
+  color: var(--ink); font: 450 1rem/1.45 var(--f-sans);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+::selection { background: var(--gold); color: #000; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.wrap { width: 100%; max-width: 470px; display: grid; gap: 16px; }
+.card {
+  position: relative; display: grid; gap: 20px; padding: 36px 34px 34px; border-radius: 18px;
+  border: 1px solid var(--line); background: var(--s1);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 30px 70px -30px rgba(0,0,0,.95);
+}
+@media (max-width: 420px) { .card { padding: 28px 20px 24px; } }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.wm { display: flex; align-items: center; flex-wrap: wrap; gap: .3em; margin: 0; font: 900 1.45rem/1 var(--f-sans); font-stretch: 125%; letter-spacing: .01em; text-transform: uppercase; }
+.wm b { font-weight: 900; background: var(--gold); color: #000; padding: .3em .42em .26em; border-radius: .34em; }
+.sub { margin: 12px 0 0; color: var(--ink-3); font-size: .98rem; max-width: 34ch; }
+.iconbtn { position: relative; flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--s2); color: var(--ink-2); transition: background-color .15s, border-color .15s, transform .12s var(--ease); }
+.iconbtn:hover { background: var(--s3); }
+.iconbtn:active { transform: scale(.95); }
+.iconbtn[aria-expanded="true"] { background: var(--gold-soft); border-color: var(--gold-line); color: var(--gold); }
+.iconbtn .count { position: absolute; top: -3px; right: -3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--gold); color: #000; font: 800 .7rem/18px var(--f-sans); text-align: center; }
+
+.stack { display: grid; gap: 12px; }
+.field { display: grid; gap: 7px; }
+.field > span { font: 650 .84rem/1.2 var(--f-sans); color: var(--ink-2); }
+.field small { font-weight: 450; color: var(--ink-3); }
+.input { display: block; width: 100%; height: 56px; padding: 0 18px; border-radius: 13px; border: 1px solid var(--line-2); background: #050806; color: var(--ink); font: 500 1rem/1.3 var(--f-sans); -webkit-appearance: none; appearance: none; }
+.input:hover { border-color: var(--line-3); }
+.input::placeholder { color: var(--ink-4); opacity: 1; }
+.input--code { font: 500 1.05rem/1 var(--f-mono); letter-spacing: .14em; text-transform: uppercase; }
+.input--code::placeholder { letter-spacing: .02em; text-transform: none; }
+.select { height: 56px; padding: 0 16px; border-radius: 13px; border: 1px solid var(--line-2); background: #050806; }
+
+.btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 58px; padding: 0 20px; border-radius: 13px; border: 1px solid transparent; font: 750 1.08rem/1.1 var(--f-sans); font-stretch: 112%; text-decoration: none; transition: background-color .15s, border-color .15s, color .15s, transform .12s var(--ease); }
+.btn:active:not(:disabled) { transform: scale(.98); }
+.btn--light { background: #fafafa; color: #000; }
+.btn--light:hover:not(:disabled) { background: #fff; }
+.btn--light:disabled { background: #808080; color: #1a1a1a; }
+.btn--gold { background: var(--gold); border-color: var(--gold); color: #000; }
+.btn--gold:hover:not(:disabled) { background: var(--gold-hi); }
+.btn--gold:disabled { opacity: .55; }
+.btn--quiet { background: transparent; border-color: var(--line-2); color: var(--ink-2); min-height: 50px; font-size: .98rem; }
+.btn--quiet:hover { background: var(--s2); }
+
+.or { display: flex; align-items: center; gap: 14px; margin: 6px 0; color: var(--ink-4); font: 500 .85rem/1 var(--f-mono); }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.msg { margin: 0; min-height: 1.3em; font-size: .9rem; color: var(--ink-3); }
+.msg.is-err { color: var(--red); }
+.panel { display: grid; gap: 10px; padding-top: 4px; }
+.panel h2 { margin: 0; font: 800 .8rem/1.2 var(--f-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.recent a { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 13px; border: 1px solid var(--line-2); background: var(--s2); color: inherit; text-decoration: none; }
+.recent a:hover { background: var(--s3); border-color: var(--line-3); }
+.recent .t { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.recent b { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent small { color: var(--ink-3); font-size: .84rem; }
+.recent code { flex: none; font: 600 .8rem/1 var(--f-mono); letter-spacing: .1em; color: var(--gold); }
+.empty { margin: 0; color: var(--ink-3); font-size: .92rem; }
+.step-head { display: flex; align-items: center; gap: 10px; }
+.back { display: grid; place-items: center; width: 40px; height: 40px; margin-left: -8px; border-radius: 50%; border: 0; background: transparent; color: var(--ink-2); }
+.back:hover { background: var(--s2); }
+.step-head h2 { margin: 0; font: 850 1.3rem/1.15 var(--f-sans); font-stretch: 112%; }
+.foot { text-align: center; color: var(--ink-4); font-size: .82rem; }
+.foot a { color: var(--ink-3); }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <section class="card" aria-labelledby="title">
+    <div class="head">
+      <div>
+        <h1 class="wm" id="title"><span>Beer</span><b>Olympics</b></h1>
+        <p class="sub" id="sub">Join an existing day or start a new one for tonight’s games.</p>
+      </div>
+      <button type="button" class="iconbtn" id="recent-toggle" aria-expanded="false" aria-controls="recent-panel" aria-label="Your olympics">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span class="count" id="recent-count" hidden></span>
+      </button>
+    </div>
+
+    <div class="panel" id="recent-panel" hidden>
+      <h2>Your days</h2>
+      <ul class="recent" id="recent-list"></ul>
+      <p class="empty" id="recent-empty">Days you start or join on this phone show up here.</p>
+    </div>
+
+    <div class="stack" id="step-home">
+      <form class="stack" id="join-form" novalidate>
+        <label class="sr" for="code">Olympics code</label>
+        <input class="input input--code" id="code" name="code" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" placeholder="Enter olympics code">
+        <button type="submit" class="btn btn--light" id="join-btn" disabled>Join Day</button>
+      </form>
+      <p class="msg" id="join-msg" role="status" aria-live="polite"></p>
+      <div class="or" aria-hidden="true">or</div>
+      <button type="button" class="btn btn--gold" id="create-open">Start Olympics</button>
+      <a class="btn btn--quiet" href="../party/">Back to party tools</a>
+    </div>
+
+    <form class="stack" id="step-create" hidden novalidate>
+      <div class="step-head">
+        <button type="button" class="back" id="create-back" aria-label="Back">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <h2>Start a day</h2>
+      </div>
+      <label class="field"><span>Day name</span>
+        <input class="input" id="day-title" type="text" maxlength="60" autocomplete="off" placeholder="Saturday Beer Olympics" required>
+      </label>
+      <label class="field"><span>Location <small>(optional)</small></span>
+        <input class="input" id="day-place" type="text" maxlength="60" autocomplete="off" placeholder="Backyard / basement">
+      </label>
+      <label class="field"><span>Default teams</span>
+        <select class="select" id="day-mode">
+          <option value="doubles">Duos</option>
+          <option value="singles">Singles</option>
+        </select>
+      </label>
+      <button type="submit" class="btn btn--gold" id="create-btn" disabled>Create Day</button>
+      <p class="msg" id="create-msg" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+  <p class="foot">No accounts. Anyone with the code can score. <a href="../party/">Party tools</a></p>
+</main>
+
+<script src="config.js"></script>
+<script>
+(function () {
+  var bo = window.BeerOlympics;
+  var rest = bo.backend.url.replace(/\/+$/, '') + '/rest/v1/';
+  var $ = function (id) { return document.getElementById(id); };
+
+  function api(method, endpoint, body, prefer) {
+    var headers = { apikey: bo.backend.anonKey, authorization: 'Bearer ' + bo.backend.anonKey, 'content-type': 'application/json' };
+    if (prefer) headers.prefer = prefer;
+    return fetch(rest + endpoint, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' })
+      .catch(function () { throw { kind: 'offline' }; })
+      .then(function (r) {
+        if (r.status === 409) throw { kind: 'taken' };
+        if (r.status === 404) throw { kind: 'setup' };
+        if (!r.ok) throw { kind: 'server' };
+        return r.text().then(function (t) { return t ? JSON.parse(t) : null; });
+      });
+  }
+  function explain(e) {
+    if (e && e.kind === 'offline') return 'Could not reach the server. Check your connection.';
+    if (e && e.kind === 'setup') return 'Run supabase/olympics_schema.sql in Supabase first.';
+    return 'Something went wrong. Try again in a moment.';
+  }
+  function say(el, text, isErr) { el.textContent = text || ''; el.classList.toggle('is-err', !!isErr); }
+  function dayExists(code) {
+    return api('POST', 'rpc/olympics_state', { p_board: code.toLowerCase() }).then(function (s) {
+      var cols = (s && s.cols) || {};
+      var meta = cols.meta && cols.meta.day;
+      return { exists: Object.keys(cols).length > 0, title: meta && meta.title, place: meta && meta.place };
+    });
+  }
+
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function renderRecent() {
+    var list = bo.recentDays();
+    $('recent-list').innerHTML = list.map(function (c) {
+      var line = [c.place, 'Code ' + c.code].filter(Boolean).join(' · ');
+      return '<li><a href="' + esc(bo.boardURL(c.code)) + '"><span class="t"><b>' + esc(c.title || 'Day ' + c.code) + '</b><small>' + esc(line) + '</small></span><code>' + esc(c.code) + '</code></a></li>';
+    }).join('');
+    $('recent-empty').hidden = list.length > 0;
+    $('recent-count').hidden = !list.length;
+    $('recent-count').textContent = list.length;
+  }
+  $('recent-toggle').addEventListener('click', function () {
+    var open = $('recent-panel').hidden;
+    $('recent-panel').hidden = !open;
+    this.setAttribute('aria-expanded', String(open));
+  });
+  renderRecent();
+
+  var code = $('code'), joinBtn = $('join-btn'), joinMsg = $('join-msg');
+  function syncJoin() {
+    var c = bo.cleanCode(code.value);
+    if (code.value !== c) code.value = c;
+    joinBtn.disabled = !bo.isCode(c);
+    say(joinMsg, '');
+  }
+  code.addEventListener('input', syncJoin);
+  var fromLink = bo.cleanCode(new URLSearchParams(location.search).get('c'));
+  if (fromLink) { code.value = fromLink; syncJoin(); }
+
+  $('join-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var c = bo.cleanCode(code.value);
+    if (!bo.isCode(c)) { say(joinMsg, 'Codes are ' + bo.codeLength + ' letters and numbers.', true); return; }
+    joinBtn.disabled = true; joinBtn.textContent = 'Finding your day…';
+    dayExists(c).then(function (r) {
+      if (!r.exists) { say(joinMsg, 'No day uses the code ' + c + '. Check it with the host.', true); return; }
+      bo.rememberDay(c, { title: r.title, place: r.place });
+      location.href = bo.boardURL(c);
+    }).catch(function (err) { say(joinMsg, explain(err), true); })
+      .then(function () { joinBtn.textContent = 'Join Day'; joinBtn.disabled = !bo.isCode(bo.cleanCode(code.value)); });
+  });
+
+  var home = $('step-home'), create = $('step-create'), title = $('day-title'), place = $('day-place'), mode = $('day-mode'), createBtn = $('create-btn'), createMsg = $('create-msg');
+  var clean = function (v) { return String(v || '').replace(/\s+/g, ' ').trim().slice(0, 60); };
+  function show(step) {
+    home.hidden = step !== 'home'; create.hidden = step !== 'create';
+    $('sub').textContent = step === 'create' ? 'Name it, share the code, then draft teams and events.' : 'Join an existing day or start a new one for tonight’s games.';
+    (step === 'create' ? title : code).focus();
+  }
+  $('create-open').addEventListener('click', function () { show('create'); });
+  $('create-back').addEventListener('click', function () { say(createMsg, ''); show('home'); });
+  title.addEventListener('input', function () { createBtn.disabled = !clean(title.value); say(createMsg, ''); });
+
+  function claim(day, triesLeft) {
+    var c = bo.newCode();
+    return api('POST', 'olympics_docs', {
+      board: c.toLowerCase(), col: 'meta', id: 'day',
+      data: day
+    }, 'return=minimal')
+      .then(function () { return c; })
+      .catch(function (e) { if (e && e.kind === 'taken' && triesLeft > 0) return claim(day, triesLeft - 1); throw e; });
+  }
+  create.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var day = {
+      title: clean(title.value),
+      place: clean(place.value),
+      teamMode: mode.value === 'singles' ? 'singles' : 'doubles',
+      points: Object.assign({}, bo.defaultPoints),
+      createdAt: Date.now()
+    };
+    if (!day.title) { say(createMsg, 'Give the day a name.', true); return; }
+    createBtn.disabled = true; createBtn.textContent = 'Setting up the board…';
+    claim(day, 4).then(function (c) {
+      bo.rememberDay(c, day);
+      location.href = bo.boardURL(c);
+    }).catch(function (err) {
+      say(createMsg, explain(err), true);
+      createBtn.disabled = false; createBtn.textContent = 'Create Day';
+    });
+  });
+})();
+</script>
+</body>
+</html>

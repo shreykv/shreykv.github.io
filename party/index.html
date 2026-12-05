@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Party Tools · Pour Decisions & Beer Olympics</title>
+<meta name="description" content="Pick your night: a shared drink board, or a full Beer Olympics day with teams, events, and a live leaderboard.">
+<meta name="theme-color" content="#000000">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="../pour-decisions/icon.svg">
+<link rel="preload" href="../pour-decisions/fonts/mona-sans-latin.5ea3740633.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:"Mona Sans";font-style:normal;font-weight:200 900;font-stretch:75% 125%;font-display:swap;src:url(../pour-decisions/fonts/mona-sans-latin-ext.5658cdeea6.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Mona Sans";font-style:normal;font-weight:200 900;font-stretch:75% 125%;font-display:swap;src:url(../pour-decisions/fonts/mona-sans-latin.5ea3740633.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Martian Mono";font-style:normal;font-weight:100 800;font-stretch:75% 112.5%;font-display:swap;src:url(../pour-decisions/fonts/martian-mono-latin.f9c1655c2c.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root {
+  color-scheme: dark;
+  --bg: #000; --s1: #0e0e10; --s2: #18181b; --line: #222226; --line-2: #35353b;
+  --ink: #fff; --ink-2: #dedee3; --ink-3: #b1b1bb; --ink-4: #8a8a95;
+  --amber: #ffb000; --amber-hi: #ffc53d; --gold: #f0c14a; --gold-hi: #ffd666;
+  --green-glow: rgba(46, 120, 72, .18);
+  --f: "Mona Sans", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  --mono: "Martian Mono", ui-monospace, Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.2, .9, .25, 1);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  min-height: 100vh; min-height: 100dvh;
+  display: grid; place-items: center;
+  padding: max(28px, env(safe-area-inset-top)) 18px max(28px, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(50rem 28rem at 20% -10%, rgba(255, 176, 0, .1), transparent 55%),
+    radial-gradient(40rem 24rem at 90% 10%, var(--green-glow), transparent 50%),
+    var(--bg);
+  color: var(--ink); font: 450 1rem/1.45 var(--f);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+::selection { background: var(--gold); color: #000; }
+
+.wrap { width: 100%; max-width: 560px; display: grid; gap: 22px; }
+.head { text-align: center; display: grid; gap: 10px; }
+.kicker { margin: 0; font: 600 .78rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-4); }
+.wm { margin: 0; font: 900 clamp(2rem, 8vw, 2.6rem)/1 var(--f); font-stretch: 125%; letter-spacing: -.02em; }
+.sub { margin: 0 auto; max-width: 34ch; color: var(--ink-3); font-size: 1.02rem; }
+
+.choices { display: grid; gap: 12px; }
+@media (min-width: 560px) { .choices { grid-template-columns: 1fr 1fr; } }
+
+.choice {
+  display: grid; gap: 14px; align-content: start;
+  padding: 26px 22px 22px; border-radius: 18px;
+  border: 1px solid var(--line); background: var(--s1);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 24px 50px -28px rgba(0,0,0,.9);
+  transition: border-color .15s, transform .12s var(--ease), background .15s;
+}
+.choice:hover { border-color: var(--line-2); background: #121214; transform: translateY(-1px); }
+.choice:active { transform: scale(.99); }
+.badge {
+  display: inline-flex; align-self: start; padding: .35em .55em .3em;
+  border-radius: .4em; font: 850 .78rem/1 var(--f); font-stretch: 112%; letter-spacing: .04em; text-transform: uppercase;
+}
+.choice--pd .badge { background: var(--amber); color: #000; }
+.choice--bo .badge { background: var(--gold); color: #000; }
+.choice h2 { margin: 0; font: 850 1.35rem/1.1 var(--f); font-stretch: 114%; letter-spacing: -.015em; }
+.choice p { margin: 0; color: var(--ink-3); font-size: .95rem; }
+.go {
+  margin-top: 4px; display: inline-flex; align-items: center; gap: 6px;
+  font: 750 .95rem/1 var(--f); color: var(--ink-2);
+}
+.choice--pd:hover .go { color: var(--amber-hi); }
+.choice--bo:hover .go { color: var(--gold-hi); }
+
+.foot { text-align: center; color: var(--ink-4); font-size: .82rem; }
+.foot a { color: var(--ink-3); text-decoration: underline; text-underline-offset: 3px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="head">
+    <h1 class="wm">Pick your night</h1>
+    <p class="sub">Two party boards. Same zero-setup code join. Choose what you’re running.</p>
+  </header>
+
+  <div class="choices">
+    <a class="choice choice--pd" href="../pour-decisions/">
+      <span class="badge">Pour Decisions</span>
+      <h2>Drink board & crawl</h2>
+      <p>Log pours, track the tab, and put standings on the TV between stops.</p>
+      <span class="go">Open crawl <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></span>
+    </a>
+    <a class="choice choice--bo" href="../beer-olympics/">
+      <span class="badge">Beer Olympics</span>
+      <h2>Events, teams, medals</h2>
+      <p>Draft teams, run events and brackets, and watch the live leaderboard fill in.</p>
+      <span class="go">Open olympics <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></span>
+    </a>
+  </div>
+
+  <p class="foot">No accounts. Share a six-character code. <a href="../personal.html">Back to hub</a></p>
+</main>
+</body>
+</html>
