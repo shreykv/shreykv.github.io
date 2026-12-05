@@ -264,7 +264,6 @@ button:disabled { cursor: default; }
       title: clean(title.value),
       place: clean(place.value),
       teamMode: mode.value === 'singles' ? 'singles' : 'doubles',
-      points: Object.assign({}, bo.defaultPoints),
       createdAt: Date.now()
     };
     if (!day.title) { say(createMsg, 'Give the day a name.', true); return; }

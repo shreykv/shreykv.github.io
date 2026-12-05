@@ -170,26 +170,30 @@
   }
 
   function placementsFromBracket(bracket, entrants) {
-    // Best-effort: champion = 1, final loser = 2, everyone else unordered after
-    var places = {};
-    var champ = champion(bracket);
-    if (champ) places[champ] = 1;
-    if (bracket.type === 'single-elimination' && bracket.rounds && bracket.rounds.length) {
-      var final = bracket.rounds[bracket.rounds.length - 1][0];
-      if (final && final.winner) {
-        var loser = final.winner === final.player1 ? final.player2 : final.player1;
-        if (loser && loser !== 'BYE' && loser !== 'TBD') places[loser] = 2;
-      }
-    }
-    if (bracket.type === 'round-robin') {
-      var wins = {};
-      (entrants || []).forEach(function (e) { wins[e] = 0; });
-      (bracket.rounds[0] || []).forEach(function (m) {
-        if (m.winner) wins[m.winner] = (wins[m.winner] || 0) + 1;
+    var list = (entrants || []).slice();
+    var wins = {};
+    list.forEach(function (e) { wins[e] = 0; });
+    ((bracket && bracket.rounds) || []).forEach(function (round) {
+      (round || []).forEach(function (m) {
+        if (m.winner && Object.prototype.hasOwnProperty.call(wins, m.winner)) {
+          wins[m.winner] += 1;
+        } else if (m.winner && list.indexOf(m.winner) < 0) {
+          // Champion label may already be in list; ignore unknowns
+        } else if (m.winner) {
+          wins[m.winner] = (wins[m.winner] || 0) + 1;
+          if (list.indexOf(m.winner) < 0) list.push(m.winner);
+        }
       });
-      var ranked = Object.keys(wins).sort(function (a, b) { return wins[b] - wins[a]; });
-      ranked.forEach(function (name, idx) { places[name] = idx + 1; });
-    }
+    });
+    // Prefer known entrants; append any extras from the bracket
+    Object.keys(wins).forEach(function (name) {
+      if (list.indexOf(name) < 0) list.push(name);
+    });
+    var ranked = list.slice().sort(function (a, b) {
+      return (wins[b] || 0) - (wins[a] || 0) || String(a).localeCompare(String(b));
+    });
+    var places = {};
+    ranked.forEach(function (name, idx) { places[name] = idx + 1; });
     return places;
   }
 

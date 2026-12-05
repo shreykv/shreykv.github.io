@@ -8,7 +8,9 @@
   var ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   var CODE_LEN = 6;
   var RECENT_KEY = 'bo.recent';
-  var DEFAULT_POINTS = { gold: 5, silver: 3, bronze: 1 };
+  // Placement scoring: 1st = n-1, 2nd = n-2, … last = 0 (n = teams in the event).
+  // Tournaments can override with custom winner/loser points.
+  var DEFAULT_TOURNAMENT_POINTS = { winner: 3, loser: 0 };
 
   function cleanCode(raw) { return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LEN); }
   function isCode(code) { return code.length === CODE_LEN && code.split('').every(function (c) { return ALPHABET.indexOf(c) !== -1; }); }
@@ -44,7 +46,7 @@
   window.BeerOlympics = {
     backend: BACKEND,
     codeLength: CODE_LEN,
-    defaultPoints: DEFAULT_POINTS,
+    defaultTournamentPoints: DEFAULT_TOURNAMENT_POINTS,
     cleanCode: cleanCode,
     isCode: isCode,
     newCode: newCode,

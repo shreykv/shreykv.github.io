@@ -41,7 +41,7 @@ One site, three audiences, one owner (Shrey Vasisht, NC State student).
 - **Routing:** the hub uses hash-based client routing (`#/personal/...`) because GitHub Pages has no server routing; `404.html` exists.
 - **Contact form:** static; it opens the visitor's mail client via `mailto:` rather than posting to a service.
 - **Pour Decisions:** no accounts; anyone with a crawl's code can join and log drinks. Codes are six characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Board sections: the board, the crawl, stats, the tab, recap, crew and settings, TV mode. Theme options: device, dark ("After dark"), light ("Daylight").
-- **Beer Olympics:** no accounts; same code alphabet. Sections: standings (per-event + total table), events (placement / race / manual / tournament), teams (roster separate from draft; random or manual), more (invite QR, awards, recap, TV, spectator). Live sync via `olympics_docs` (see `supabase/olympics_schema.sql`). Anyone with the code can score.
+- **Beer Olympics:** no accounts; same code alphabet. Sections: standings (per-event + total table), events (placement / race / manual / tournament), teams (roster separate from draft; random or manual), more (invite QR, awards, recap, TV, spectator). Default scoring is n−1 for 1st down to 0 for last; tournaments set custom winner/loser points with even steps between. Live sync via `olympics_docs` (see `supabase/olympics_schema.sql`). Anyone with the code can score.
 - **Hub apps:** gym log, tournament generator (single/double elimination, round-robin), counters, focus timer, stock screener (Warren Buffett, Lower Risk, and Balanced Risk strategies, with a performance chart). Gym log and counters export JSON.
 
 ## Brand Commitments
