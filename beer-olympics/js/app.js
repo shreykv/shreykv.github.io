@@ -229,7 +229,8 @@
       });
     }
     if (!placements && ev.type === 'race' && ev.scores) {
-      var higher = ev.higherWins !== false;
+      // Races are timed: lower is better unless explicitly flipped
+      var higher = ev.higherWins === true;
       var ranked = Object.keys(ev.scores).sort(function (a, b) {
         var sa = Number(ev.scores[a]) || 0, sb = Number(ev.scores[b]) || 0;
         return higher ? sb - sa : sa - sb;
@@ -678,11 +679,11 @@
   function renderRaceForm(ev) {
     var scores = Object.assign({}, ev.scores || {});
     var n = Math.max(sortedTeams().length, 1);
-    var html = '<p class="muted">Enter scores (higher wins). Places convert to ' + (n - 1) + '…0 points.</p><form id="race-form">';
+    var html = '<p class="muted">Enter times (lower wins). Places convert to ' + (n - 1) + ' pts for 1st, down to 0 for last.</p><form id="race-form">';
     sortedTeams().forEach(function (t) {
-      html += '<label class="field"><span>' + esc(teamName(t.id)) + '</span><input type="number" step="any" name="' + esc(t.id) + '" value="' + esc(scores[t.id] != null ? scores[t.id] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+      html += '<label class="field"><span>' + esc(teamName(t.id)) + '</span><input type="number" step="any" min="0" name="' + esc(t.id) + '" value="' + esc(scores[t.id] != null ? scores[t.id] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
     });
-    if (canEdit) html += '<button class="btn btn--gold btn--block" data-eid="' + esc(ev.id) + '">Save scores</button>';
+    if (canEdit) html += '<button class="btn btn--gold btn--block" data-eid="' + esc(ev.id) + '">Save times</button>';
     html += '</form>';
     return html;
   }
@@ -1220,7 +1221,7 @@
       Array.prototype.forEach.call(form.elements, function (inp) {
         if (inp.name && inp.type === 'number' && inp.value !== '') scores[inp.name] = Number(inp.value);
       });
-      patchEvent(eid, { scores: scores, status: 'live' }).then(function () { toast('Scores saved'); });
+      patchEvent(eid, { scores: scores, higherWins: false, status: 'live' }).then(function () { toast('Times saved'); });
       return;
     }
     if (form.id === 'manual-form') {
