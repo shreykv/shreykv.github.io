@@ -218,6 +218,19 @@
       return out;
     }
 
+    // Duo placement: individual places per player; team score = average of partners
+    if (ev.type === 'placement' && ev.memberPlacements && isDoublesMode()) {
+      var pp = duoPlacementPoints(ev);
+      sortedTeams().forEach(function (t) {
+        var members = t.members || [];
+        if (!members.length) return;
+        var sum = 0;
+        members.forEach(function (pid) { sum += pp[pid] || 0; });
+        out[t.id] = Math.round(sum / members.length);
+      });
+      return out;
+    }
+
     var placements = ev.placements;
     if (!placements && ev.type === 'tournament' && ev.bracket) {
       var byLabel2 = labelToTeamId(ev);
@@ -694,7 +707,55 @@
     return renderSingleElim(ev);
   }
 
+  /** Every member of every team, in team order (the duo placement field). */
+  function playerField() {
+    var ids = [];
+    sortedTeams().forEach(function (t) {
+      (t.members || []).forEach(function (pid) { ids.push(pid); });
+    });
+    return ids;
+  }
+
+  /** Points per player from individual places (unplaced players = 0). */
+  function duoPlacementPoints(ev) {
+    var field = playerField();
+    var n = Math.max(field.length, 1);
+    var mp = ev.memberPlacements || {};
+    var out = {};
+    field.forEach(function (pid) {
+      var pl = mp[pid];
+      out[pid] = pl ? pointsForPlace(Number(pl), n) : 0;
+    });
+    return out;
+  }
+
+  function renderDuoPlacementForm(ev) {
+    var mp = ev.memberPlacements || {};
+    var n = Math.max(playerField().length, 1);
+    var html = '<p class="muted">Tap a place for each player. Scoring is ' + (n - 1) + ' pts for 1st, down to 0 for last (' + n + ' players). Team score = average of both partners.</p>';
+    sortedTeams().forEach(function (t) {
+      var members = t.members || [];
+      if (!members.length) return;
+      html += '<h4 style="margin:14px 0 6px;font:800 .95rem var(--f)">' + esc(teamName(t.id)) + '</h4>';
+      members.forEach(function (pid) {
+        var cur = mp[pid] || '';
+        html += '<div class="field"><span>' + esc(playerName(pid)) + ' <small class="muted">' + (cur ? pointsForPlace(cur, n) + ' pts' : '') + '</small></span><div class="seg">';
+        var places = [];
+        for (var p = 1; p <= n; p++) places.push(p);
+        places.push(0);
+        places.forEach(function (place) {
+          var label = place === 0 ? '—' : ordinal(place);
+          var on = (place === 0 && !cur) || Number(cur) === place;
+          html += '<button type="button" class="' + (on ? 'is-on' : '') + '" data-act="set-place" data-eid="' + esc(ev.id) + '" data-tid="' + esc(t.id) + '" data-pid="' + esc(pid) + '" data-place="' + place + '" ' + (!canEdit ? 'disabled' : '') + '>' + label + '</button>';
+        });
+        html += '</div></div>';
+      });
+    });
+    return html;
+  }
+
   function renderPlacementForm(ev) {
+    if (isDoublesMode()) return renderDuoPlacementForm(ev);
     var placements = Object.assign({}, ev.placements || {});
     var n = Math.max(sortedTeams().length, 1);
     var html = '<p class="muted">Tap a place for each team. Scoring is ' + (n - 1) + ' pts for 1st, down to 0 for last (' + n + ' teams).</p>';
@@ -863,7 +924,7 @@
             : '<div class="btn-row"><label class="field" style="flex:1"><span>1st place pts</span><input type="number" name="winnerPts" value="' + esc(d.winnerPts) + '"></label>' +
               '<label class="field" style="flex:1"><span>Last place pts</span><input type="number" name="loserPts" value="' + esc(d.loserPts) + '"></label></div>' +
               '<p class="muted">Bracket + consolation for 3rd/5th. Places scale from 1st → last.</p>')
-        : '<p class="muted">Placement / race scoring: 1st gets ' + (n - 1) + ' pts with ' + n + ' teams, then −1 per place (last gets 0).</p>') +
+        : '<p class="muted">Placement / race scoring: 1st gets ' + ((isDoublesMode() ? Math.max(playerField().length, 1) : n) - 1) + ' pts, then −1 per place (last gets 0). Duos are placed per player.</p>') +
       '<button class="btn btn--gold btn--block" type="submit">Create event</button></form>';
   }
 
@@ -1075,8 +1136,20 @@
     if (act === 'set-place') {
       var eid = el.getAttribute('data-eid');
       var tid = el.getAttribute('data-tid');
+      var memberId = el.getAttribute('data-pid');
       var place = Number(el.getAttribute('data-place'));
       var ev = state.events[eid];
+      if (memberId) {
+        var mpNext = Object.assign({}, (ev && ev.memberPlacements) || {});
+        if (place === 0) delete mpNext[memberId];
+        else mpNext[memberId] = place;
+        var nPlayers = Math.max(playerField().length, 1);
+        var ptsPlayer = place > 0 ? pointsForPlace(place, nPlayers) : null;
+        patchEvent(eid, { memberPlacements: mpNext, status: ev.status === 'pending' ? 'live' : ev.status }).then(function () {
+          toast(place > 0 ? playerName(memberId) + ' → ' + ordinal(place) + ' (' + ptsPlayer + ' pts)' : playerName(memberId) + ' place cleared');
+        });
+        return;
+      }
       var placements = Object.assign({}, (ev && ev.placements) || {});
       if (place === 0) delete placements[tid];
       else placements[tid] = place;
