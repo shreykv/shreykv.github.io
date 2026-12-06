@@ -248,14 +248,48 @@
     return out;
   }
 
+  function isDoublesMode() {
+    return (state.day.teamMode || 'doubles') !== 'singles';
+  }
+
+  /** Points credited to a player for one event (memberPoints override, else team points). */
+  function memberEventPoints(ev, team, pid, teamPts) {
+    if (ev.memberPoints && ev.memberPoints[pid] != null && ev.memberPoints[pid] !== '') {
+      return Number(ev.memberPoints[pid]) || 0;
+    }
+    return teamPts || 0;
+  }
+
+  /** Build { [pid]: pts } for every member of teams that scored in this event map. */
+  function memberPointsFromTeamMap(ev, teamPtsMap) {
+    var out = Object.assign({}, ev.memberPoints || {});
+    sortedTeams().forEach(function (t) {
+      var pts = teamPtsMap[t.id] || 0;
+      (t.members || []).forEach(function (pid) {
+        out[pid] = pts;
+      });
+    });
+    return out;
+  }
+
   function leaderboard() {
     var events = sortedEvents();
     var teams = sortedTeams();
+    var doubles = isDoublesMode();
     var rows = teams.map(function (t) {
+      var members = t.members || [];
       var byEvent = {};
       var total = 0;
       events.forEach(function (ev) {
-        var pts = eventPointsMap(ev)[t.id] || 0;
+        var teamPts = eventPointsMap(ev)[t.id] || 0;
+        var pts = teamPts;
+        if (doubles && members.length > 1) {
+          var sum = 0;
+          members.forEach(function (pid) {
+            sum += memberEventPoints(ev, t, pid, teamPts);
+          });
+          pts = Math.round(sum / members.length);
+        }
         byEvent[ev.id] = pts;
         total += pts;
       });
@@ -444,7 +478,9 @@
 
   function renderStandings() {
     var lb = leaderboard();
-    return '<div class="section-head"><div><h2>Standings</h2><p>' + esc(state.day.title || 'Beer Olympics') + (state.day.place ? ' · ' + esc(state.day.place) : '') + '</p></div></div>' +
+    var sub = esc(state.day.title || 'Beer Olympics') + (state.day.place ? ' · ' + esc(state.day.place) : '');
+    if (isDoublesMode()) sub += ' · Duo scores = average of both partners';
+    return '<div class="section-head"><div><h2>Standings</h2><p>' + sub + '</p></div></div>' +
       renderLeaderboardTable(lb);
   }
 
@@ -680,10 +716,23 @@
 
   function renderRaceForm(ev) {
     var scores = Object.assign({}, ev.scores || {});
+    var memberTimes = Object.assign({}, ev.memberTimes || {});
     var n = Math.max(sortedTeams().length, 1);
-    var html = '<p class="muted">Enter times (lower wins). Places convert to ' + (n - 1) + ' pts for 1st, down to 0 for last.</p><form id="race-form">';
+    var doubles = isDoublesMode();
+    var html = '<p class="muted">Enter times (lower wins)' + (doubles ? ' per partner — team time is the average' : '') +
+      '. Places convert to ' + (n - 1) + ' pts for 1st, down to 0 for last.</p><form id="race-form">';
     sortedTeams().forEach(function (t) {
-      html += '<label class="field"><span>' + esc(teamName(t.id)) + '</span><input type="number" step="any" min="0" name="' + esc(t.id) + '" value="' + esc(scores[t.id] != null ? scores[t.id] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+      var members = t.members || [];
+      if (doubles && members.length > 1) {
+        html += '<div class="field"><span>' + esc(teamName(t.id)) + '</span>';
+        members.forEach(function (pid) {
+          html += '<label class="field" style="margin:8px 0 0"><span class="muted">' + esc(playerName(pid)) + '</span>' +
+            '<input type="number" step="any" min="0" name="m:' + esc(pid) + '" value="' + esc(memberTimes[pid] != null ? memberTimes[pid] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+        });
+        html += '</div>';
+      } else {
+        html += '<label class="field"><span>' + esc(teamName(t.id)) + '</span><input type="number" step="any" min="0" name="' + esc(t.id) + '" value="' + esc(scores[t.id] != null ? scores[t.id] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+      }
     });
     if (canEdit) html += '<button class="btn btn--gold btn--block" data-eid="' + esc(ev.id) + '">Save times</button>';
     html += '</form>';
@@ -692,9 +741,23 @@
 
   function renderManualForm(ev) {
     var awarded = Object.assign({}, ev.pointsAwarded || {});
-    var html = '<p class="muted">Type points for each team.</p><form id="manual-form">';
+    var memberPoints = Object.assign({}, ev.memberPoints || {});
+    var doubles = isDoublesMode();
+    var html = '<p class="muted">' + (doubles
+      ? 'Type points for each partner — standings use the average as the team score.'
+      : 'Type points for each team.') + '</p><form id="manual-form">';
     sortedTeams().forEach(function (t) {
-      html += '<label class="field"><span>' + esc(teamName(t.id)) + '</span><input type="number" step="any" name="' + esc(t.id) + '" value="' + esc(awarded[t.id] != null ? awarded[t.id] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+      var members = t.members || [];
+      if (doubles && members.length > 1) {
+        html += '<div class="field"><span>' + esc(teamName(t.id)) + '</span>';
+        members.forEach(function (pid) {
+          html += '<label class="field" style="margin:8px 0 0"><span class="muted">' + esc(playerName(pid)) + '</span>' +
+            '<input type="number" step="1" name="m:' + esc(pid) + '" value="' + esc(memberPoints[pid] != null ? memberPoints[pid] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+        });
+        html += '</div>';
+      } else {
+        html += '<label class="field"><span>' + esc(teamName(t.id)) + '</span><input type="number" step="any" name="' + esc(t.id) + '" value="' + esc(awarded[t.id] != null ? awarded[t.id] : '') + '" ' + (!canEdit ? 'readonly' : '') + '></label>';
+      }
     });
     if (canEdit) html += '<button class="btn btn--gold btn--block" data-eid="' + esc(ev.id) + '">Save points</button>';
     html += '</form>';
@@ -1018,8 +1081,17 @@
       if (place === 0) delete placements[tid];
       else placements[tid] = place;
       var nTeams = Math.max(sortedTeams().length, 1);
+      var teamPtsMap = {};
+      Object.keys(placements).forEach(function (id) {
+        teamPtsMap[id] = pointsForPlace(Number(placements[id]), nTeams);
+      });
+      var memberPoints = memberPointsFromTeamMap(Object.assign({}, ev, { placements: placements }), teamPtsMap);
       var pts = place > 0 ? pointsForPlace(place, nTeams) : null;
-      patchEvent(eid, { placements: placements, status: ev.status === 'pending' ? 'live' : ev.status }).then(function () {
+      patchEvent(eid, {
+        placements: placements,
+        memberPoints: memberPoints,
+        status: ev.status === 'pending' ? 'live' : ev.status
+      }).then(function () {
         toast(place > 0 ? teamName(tid) + ' → ' + ordinal(place) + ' (' + pts + ' pts)' : teamName(tid) + ' place cleared');
       });
       return;
@@ -1122,7 +1194,14 @@
       Object.keys(raw).forEach(function (label) {
         if (byLabel[label]) placements[byLabel[label]] = raw[label];
       });
-      patchEvent(id, { placements: placements, status: 'done' }).then(function () { toast('Placement points applied'); });
+      var nField = eventFieldCount(Object.assign({}, ev, { placements: placements }));
+      var custom = tournamentCustom(ev);
+      var teamPtsMap = {};
+      Object.keys(placements).forEach(function (tid) {
+        teamPtsMap[tid] = pointsForPlace(Number(placements[tid]), nField, custom);
+      });
+      var memberPoints = memberPointsFromTeamMap(ev, teamPtsMap);
+      patchEvent(id, { placements: placements, memberPoints: memberPoints, status: 'done' }).then(function () { toast('Placement points applied'); });
       return;
     }
     if (act === 'pick-player') {
@@ -1215,15 +1294,35 @@
     }
     if (form.id === 'race-form') {
       e.preventDefault();
-      var eid = form.querySelector('[data-eid]') ? form.querySelector('button').getAttribute('data-eid') : (state.sheet && state.sheet.data.id);
-      // button has data-eid
       var btn = form.querySelector('button.btn');
-      eid = btn && btn.getAttribute('data-eid');
+      var eid = btn && btn.getAttribute('data-eid');
       var scores = {};
+      var memberTimes = {};
       Array.prototype.forEach.call(form.elements, function (inp) {
-        if (inp.name && inp.type === 'number' && inp.value !== '') scores[inp.name] = Number(inp.value);
+        if (!inp.name || inp.type !== 'number' || inp.value === '') return;
+        if (inp.name.indexOf('m:') === 0) memberTimes[inp.name.slice(2)] = Number(inp.value);
+        else scores[inp.name] = Number(inp.value);
       });
-      patchEvent(eid, { scores: scores, higherWins: false, status: 'live' }).then(function () { toast('Times saved'); });
+      // Duo: team time = average of partners
+      if (Object.keys(memberTimes).length) {
+        sortedTeams().forEach(function (t) {
+          var members = t.members || [];
+          if (!members.length) return;
+          var sum = 0;
+          var counted = 0;
+          members.forEach(function (pid) {
+            if (memberTimes[pid] != null) { sum += memberTimes[pid]; counted += 1; }
+          });
+          if (counted) scores[t.id] = sum / counted;
+        });
+      }
+      var patch = { scores: scores, higherWins: false, status: 'live' };
+      if (Object.keys(memberTimes).length) patch.memberTimes = memberTimes;
+      // Credit place points to each member after ranking by team time
+      var tmpEv = Object.assign({}, state.events[eid] || {}, patch);
+      var teamPts = eventPointsMap(tmpEv);
+      patch.memberPoints = memberPointsFromTeamMap(tmpEv, teamPts);
+      patchEvent(eid, patch).then(function () { toast('Times saved'); });
       return;
     }
     if (form.id === 'manual-form') {
@@ -1231,10 +1330,27 @@
       var btn = form.querySelector('button.btn');
       var eid = btn && btn.getAttribute('data-eid');
       var awarded = {};
+      var memberPoints = {};
       Array.prototype.forEach.call(form.elements, function (inp) {
-        if (inp.name && inp.type === 'number' && inp.value !== '') awarded[inp.name] = Number(inp.value);
+        if (!inp.name || inp.type !== 'number' || inp.value === '') return;
+        if (inp.name.indexOf('m:') === 0) memberPoints[inp.name.slice(2)] = Number(inp.value);
+        else awarded[inp.name] = Number(inp.value);
       });
-      patchEvent(eid, { pointsAwarded: awarded, status: 'live' }).then(function () { toast('Points saved'); });
+      if (Object.keys(memberPoints).length) {
+        sortedTeams().forEach(function (t) {
+          var members = t.members || [];
+          if (!members.length) return;
+          var sum = 0;
+          var counted = 0;
+          members.forEach(function (pid) {
+            if (memberPoints[pid] != null) { sum += memberPoints[pid]; counted += 1; }
+          });
+          if (counted) awarded[t.id] = Math.round(sum / counted);
+        });
+      } else {
+        memberPoints = memberPointsFromTeamMap({ memberPoints: {} }, awarded);
+      }
+      patchEvent(eid, { pointsAwarded: awarded, memberPoints: memberPoints, status: 'live' }).then(function () { toast('Points saved'); });
       return;
     }
   });
