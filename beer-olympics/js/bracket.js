@@ -9,15 +9,50 @@
     return a;
   }
 
+  function nextPowerOf2(n) {
+    var p = 1;
+    while (p < n) p <<= 1;
+    return Math.max(p, 2);
+  }
+
+  /** Classic bracket slot order for seeds 1..size (e.g. 8 → 1,8,4,5,2,7,3,6). */
+  function seedSlots(size) {
+    if (size <= 1) return [1];
+    var half = seedSlots(size / 2);
+    var out = [];
+    for (var i = 0; i < half.length; i++) {
+      out.push(half[i]);
+      out.push(size + 1 - half[i]);
+    }
+    return out;
+  }
+
+  /**
+   * Standard single-elim: pad to next power of 2, top seeds get byes,
+   * lower seeds play in first (e.g. 5 teams → 4v5 play-in, then 1 vs W, 2 vs 3).
+   */
   function generateSingleElimination(participants) {
     var ordered = participants.slice();
+    var n = ordered.length;
+    var size = nextPowerOf2(n);
+    var slots = seedSlots(size);
+    // Map seed number → name; seeds above n are BYEs
+    function nameForSeed(seed) {
+      if (seed <= n) return ordered[seed - 1];
+      return 'BYE';
+    }
+
     var rounds = [];
     var firstRound = [];
-    for (var i = 0; i < ordered.length; i += 2) {
+    for (var i = 0; i < slots.length; i += 2) {
+      var a = nameForSeed(slots[i]);
+      var b = nameForSeed(slots[i + 1]);
+      // Prefer real team in player1 when paired with BYE
+      if (a === 'BYE' && b !== 'BYE') { var tmp = a; a = b; b = tmp; }
       firstRound.push({
         id: 'match-r0-' + firstRound.length,
-        player1: ordered[i],
-        player2: ordered[i + 1] || 'BYE',
+        player1: a,
+        player2: b,
         winner: null,
         round: 0,
         matchNum: firstRound.length + 1,
@@ -26,9 +61,9 @@
     }
     rounds.push(firstRound);
 
-    var numRounds = Math.max(1, Math.ceil(Math.log2(Math.max(ordered.length, 2))));
+    var numRounds = Math.log2(size);
     for (var roundNum = 1; roundNum < numRounds; roundNum++) {
-      var numMatches = Math.ceil(rounds[roundNum - 1].length / 2);
+      var numMatches = size / Math.pow(2, roundNum + 1);
       var nextRound = [];
       for (var m = 0; m < numMatches; m++) {
         nextRound.push({
@@ -44,16 +79,20 @@
       rounds.push(nextRound);
     }
 
+    // Auto-advance every BYE match into later rounds
     firstRound.forEach(function (match) {
+      if (match.player1 === 'BYE' && match.player2 === 'BYE') return;
       if (match.player2 === 'BYE' && match.player1 && match.player1 !== 'TBD') {
         match.winner = match.player1;
+        advanceWinner(match, rounds);
+      } else if (match.player1 === 'BYE' && match.player2 && match.player2 !== 'TBD') {
+        match.winner = match.player2;
         advanceWinner(match, rounds);
       }
     });
 
     var placement = [];
-    // 3rd-place match whenever semis exist
-    if (rounds.length >= 2) {
+    if (rounds.length >= 2 && n >= 4) {
       placement.push({
         id: 'place-3',
         label: '3rd place',
@@ -64,8 +103,8 @@
         kind: 'consolation'
       });
     }
-    // 5th/7th when quarterfinals exist (8+ bracket slots)
-    if (rounds.length >= 3) {
+    // Full 5th–8th consolation only when the field is large enough
+    if (n >= 8) {
       placement.push({
         id: 'place-5a',
         label: '5th–8th (A)',
@@ -106,7 +145,7 @@
       });
     }
 
-    return { type: 'single-elimination', rounds: rounds, placement: placement };
+    return { type: 'single-elimination', rounds: rounds, placement: placement, fieldSize: size };
   }
 
   function generateRoundRobin(participants) {
@@ -414,14 +453,24 @@
     return out;
   }
 
+  function isByeMatch(match) {
+    return !!(match && (match.player1 === 'BYE' || match.player2 === 'BYE'));
+  }
+
   function roundLabel(bracket, roundIdx) {
     if (!bracket || !bracket.rounds) return 'Round ' + (roundIdx + 1);
     if (bracket.type === 'round-robin') return 'Matchups';
+    var round = bracket.rounds[roundIdx] || [];
     var left = bracket.rounds.length - roundIdx;
+    if (roundIdx === 0) {
+      var live = round.filter(function (m) { return !isByeMatch(m); }).length;
+      if (live === 1 && round.length > 1) return 'Play-in';
+      if (live < round.length && live > 0) return 'Round of ' + (round.length * 2);
+    }
     if (left === 1) return 'Final';
     if (left === 2) return 'Semifinals';
     if (left === 3) return 'Quarterfinals';
-    return 'Round of ' + (bracket.rounds[roundIdx].length * 2);
+    return 'Round of ' + (round.length * 2);
   }
 
   function allMatchesComplete(bracket) {
@@ -432,7 +481,7 @@
     }
     var mainDone = ((bracket.rounds || [])).every(function (round) {
       return round.every(function (m) {
-        if (m.player2 === 'BYE') return !!m.winner;
+        if (isByeMatch(m)) return !!m.winner;
         if (m.player1 === 'TBD' || m.player2 === 'TBD') return false;
         return !!m.winner;
       });
@@ -456,6 +505,7 @@
     rrMatchPoints: rrMatchPoints,
     rrPointsFromBracket: rrPointsFromBracket,
     roundLabel: roundLabel,
+    isByeMatch: isByeMatch,
     allMatchesComplete: allMatchesComplete,
     fillConsolation: fillConsolation,
     shuffle: shuffle

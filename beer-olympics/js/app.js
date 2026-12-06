@@ -627,8 +627,10 @@
     var bracket = ev.bracket;
     BOBracket.fillConsolation(bracket);
     (bracket.rounds || []).forEach(function (round, ri) {
+      var playable = round.filter(function (match) { return !BOBracket.isByeMatch(match); });
+      if (!playable.length) return;
       html += '<h3 style="margin:14px 0 8px;font:800 .9rem var(--f)">' + esc(BOBracket.roundLabel(bracket, ri)) + '</h3>';
-      round.forEach(function (match) { html += renderMatchRow(ev, match); });
+      playable.forEach(function (match) { html += renderMatchRow(ev, match); });
     });
     var placement = bracket.placement || [];
     if (placement.length) {
