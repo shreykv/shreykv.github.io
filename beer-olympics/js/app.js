@@ -204,16 +204,16 @@
       return out;
     }
 
-    // Round-robin: accumulate mean±spread per match (not placement)
+    // Round-robin: accumulate mean±spread per match from live team count
     if (ev.type === 'tournament' && isRoundRobinEvent(ev) && ev.bracket) {
-      var labels = (ev.entrants || []).map(function (id) { return teamName(id); });
-      var tp = ev.tournamentPoints || {};
-      var spread = tp.spread != null ? tp.spread : bo.defaultTournamentPoints.spread;
+      var nLive = Math.max(sortedTeams().length, 2);
+      var labels = (ev.entrants && ev.entrants.length ? ev.entrants : sortedTeams().map(function (t) { return t.id; }))
+        .map(function (id) { return teamName(id); });
       var byLabel = labelToTeamId(ev);
-      var raw = BOBracket.rrPointsFromBracket(ev.bracket, labels, spread);
+      var raw = BOBracket.rrPointsFromBracket(ev.bracket, labels, null, nLive);
       Object.keys(raw).forEach(function (label) {
         var tid = byLabel[label];
-        if (tid) out[tid] = Math.round(raw[label] * 100) / 100;
+        if (tid) out[tid] = Math.round(raw[label]);
       });
       return out;
     }
@@ -564,18 +564,12 @@
   }
 
   function renderRoundRobin(ev) {
-    var n = Math.max((ev.entrants || sortedTeams()).length, 2);
-    var tp = ev.tournamentPoints || {};
-    var spread = tp.spread != null ? tp.spread : bo.defaultTournamentPoints.spread;
-    var pts = BOBracket.rrMatchPoints(n, spread);
+    var n = Math.max(sortedTeams().length, 2);
+    var pts = BOBracket.rrMatchPoints(n, null);
     var html = '';
-    if (canEdit) {
-      html += '<form id="tournament-points-form" class="btn-row" style="margin-bottom:14px;align-items:end">' +
-        '<label class="field" style="flex:1;margin:0"><span>Spread (± from avg)</span><input type="number" step="any" name="spread" value="' + esc(spread) + '"></label>' +
-        '<button class="btn btn--ghost" data-eid="' + esc(ev.id) + '" style="flex:0 0 auto">Save</button></form>';
-    }
-    html += '<p class="muted">Each match: winner ' + pts.winner + ' / loser ' + pts.loser +
-      ' (avg ' + pts.mean + ' = sum of 0…' + (n - 1) + ' ÷ ' + n + ' teams). Points add up across matchups.</p>';
+    html += '<p class="muted">Each match auto-scales with ' + n + ' teams: winner <b>' + pts.winner +
+      '</b> / loser <b>' + pts.loser + '</b> (avg ' + pts.mean + ' = sum of 0…' + (n - 1) +
+      ' ÷ ' + n + ', ±' + pts.spread + '). Points add up across matchups.</p>';
 
     if (!ev.bracket) {
       if (!canEdit) return html + '<div class="empty">Matchups not started.</div>';
@@ -782,10 +776,9 @@
     if (!d.type) d.type = 'placement';
     if (d.winnerPts == null) d.winnerPts = bo.defaultTournamentPoints.winner;
     if (d.loserPts == null) d.loserPts = bo.defaultTournamentPoints.loser;
-    if (d.spread == null) d.spread = bo.defaultTournamentPoints.spread;
     var n = Math.max(sortedTeams().length, 2);
     var isRR = d.type === 'tournament' && d.bracketType === 'round-robin';
-    var rrPts = BOBracket.rrMatchPoints(n, d.spread);
+    var rrPts = BOBracket.rrMatchPoints(n, null);
     return '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>New event</h2></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>' +
       '<form id="new-event-form">' +
       '<label class="field"><span>Name</span><input name="n" required maxlength="60" placeholder="Flip cup" value="' + esc(d.n || '') + '"></label>' +
@@ -799,8 +792,8 @@
           '<button type="button" class="' + (!isRR ? 'is-on' : '') + '" data-act="pick-br" data-br="single-elimination">Single elim</button>' +
           '<button type="button" class="' + (isRR ? 'is-on' : '') + '" data-act="pick-br" data-br="round-robin">Round robin</button></div></div>' +
           (isRR
-            ? '<label class="field"><span>Spread (± from average)</span><input type="number" step="any" name="spread" value="' + esc(d.spread) + '"></label>' +
-              '<p class="muted">Matchups only (no bracket). Each match: winner ' + rrPts.winner + ' / loser ' + rrPts.loser + ' around avg ' + rrPts.mean + '.</p>'
+            ? '<p class="muted">Matchups only (no bracket). With ' + n + ' teams now: winner ' + rrPts.winner +
+              ' / loser ' + rrPts.loser + ' (avg ' + rrPts.mean + ' ±' + rrPts.spread + '). Recalculates if the roster changes.</p>'
             : '<div class="btn-row"><label class="field" style="flex:1"><span>1st place pts</span><input type="number" name="winnerPts" value="' + esc(d.winnerPts) + '"></label>' +
               '<label class="field" style="flex:1"><span>Last place pts</span><input type="number" name="loserPts" value="' + esc(d.loserPts) + '"></label></div>' +
               '<p class="muted">Bracket + consolation for 3rd/5th. Places scale from 1st → last.</p>')
@@ -839,7 +832,10 @@
     var emptyHint = !lb.rows.length
       ? '<div class="empty" style="max-width:40rem;margin:0 auto"><strong>Waiting for teams</strong>Open this board on a phone, add players, draft teams, then the TV will fill in live.</div>'
       : '';
-    return '<div class="tv"><div class="tv-head"><div><div class="wm"><span>Beer</span><b>Olympics</b></div><h1>' + esc(state.day.title || 'Beer Olympics') + '</h1></div><div class="code-pill">' + esc(code) + '</div></div>' +
+    var boardHref = esc(bo.boardURL(code));
+    return '<div class="tv"><div class="tv-head"><div><div class="wm"><span>Beer</span><b>Olympics</b></div><h1>' + esc(state.day.title || 'Beer Olympics') + '</h1></div>' +
+      '<div class="tv-controls"><span class="code-pill">' + esc(code) + '</span>' +
+      '<a class="btn btn--ghost tv-exit" href="' + boardHref + '">Exit TV</a></div></div>' +
       (emptyHint || renderLeaderboardTable(lb)) + '</div>';
   }
 
@@ -858,7 +854,6 @@
       if (form.n) state.draft.n = form.n.value;
       if (form.winnerPts) state.draft.winnerPts = form.winnerPts.value;
       if (form.loserPts) state.draft.loserPts = form.loserPts.value;
-      if (form.spread) state.draft.spread = form.spread.value;
     }
     var dayForm = document.getElementById('day-form');
     if (dayForm) {
@@ -930,7 +925,6 @@
       if (form && form.n) state.draft.n = form.n.value;
       if (form && form.winnerPts) state.draft.winnerPts = form.winnerPts.value;
       if (form && form.loserPts) state.draft.loserPts = form.loserPts.value;
-      if (form && form.spread) state.draft.spread = form.spread.value;
       render();
       return;
     }
@@ -940,7 +934,6 @@
       if (formBr && formBr.n) state.draft.n = formBr.n.value;
       if (formBr && formBr.winnerPts) state.draft.winnerPts = formBr.winnerPts.value;
       if (formBr && formBr.loserPts) state.draft.loserPts = formBr.loserPts.value;
-      if (formBr && formBr.spread) state.draft.spread = formBr.spread.value;
       render();
       return;
     }
@@ -959,8 +952,7 @@
         type: 'placement',
         bracketType: 'single-elimination',
         winnerPts: bo.defaultTournamentPoints.winner,
-        loserPts: bo.defaultTournamentPoints.loser,
-        spread: bo.defaultTournamentPoints.spread
+        loserPts: bo.defaultTournamentPoints.loser
       };
       openSheet('new-event');
       return;
@@ -1045,13 +1037,10 @@
       var entrantsRr = sortedTeams().map(function (t) { return t.id; });
       if (entrantsRr.length < 2) { toast('Need 2+ teams'); return; }
       var labelsRr = entrantsRr.map(teamName);
-      var curRr = state.events[id] || {};
-      var tPtsRr = Object.assign({ spread: bo.defaultTournamentPoints.spread }, curRr.tournamentPoints || {});
       patchEvent(id, {
         bracket: BOBracket.generateRoundRobin(BOBracket.shuffle(labelsRr)),
         bracketType: 'round-robin',
         entrants: entrantsRr,
-        tournamentPoints: tPtsRr,
         status: 'live'
       }).then(function () { toast('Random matchups set'); });
       return;
@@ -1059,14 +1048,11 @@
     if (act === 'rr-manual') {
       var entrantsM = sortedTeams().map(function (t) { return t.id; });
       if (entrantsM.length < 2) { toast('Need 2+ teams'); return; }
-      var curM = state.events[id] || {};
-      var tPtsM = Object.assign({ spread: bo.defaultTournamentPoints.spread }, curM.tournamentPoints || {});
       state.draft.rrPick = null;
       patchEvent(id, {
         bracket: BOBracket.emptyRoundRobin(),
         bracketType: 'round-robin',
         entrants: entrantsM,
-        tournamentPoints: tPtsM,
         status: 'live'
       }).then(function () { toast('Add matchups by tapping two teams'); });
       return;
@@ -1193,11 +1179,7 @@
       var data = { n: n, type: type };
       if (type === 'tournament') {
         data.bracketType = state.draft.bracketType || 'single-elimination';
-        if (data.bracketType === 'round-robin') {
-          data.tournamentPoints = {
-            spread: form.spread && form.spread.value !== '' ? Number(form.spread.value) : bo.defaultTournamentPoints.spread
-          };
-        } else {
+        if (data.bracketType !== 'round-robin') {
           data.tournamentPoints = {
             winner: form.winnerPts && form.winnerPts.value !== '' ? Number(form.winnerPts.value) : bo.defaultTournamentPoints.winner,
             loser: form.loserPts && form.loserPts.value !== '' ? Number(form.loserPts.value) : bo.defaultTournamentPoints.loser
@@ -1220,18 +1202,12 @@
       var btn = form.querySelector('button');
       var eid = btn && btn.getAttribute('data-eid');
       if (!eid) return;
-      var curEv = state.events[eid] || {};
-      var nextPts = Object.assign({}, curEv.tournamentPoints || {});
-      if (form.spread) {
-        nextPts.spread = form.spread.value !== '' ? Number(form.spread.value) : bo.defaultTournamentPoints.spread;
-      }
-      if (form.winner) {
-        nextPts.winner = form.winner.value !== '' ? Number(form.winner.value) : bo.defaultTournamentPoints.winner;
-      }
-      if (form.loser) {
-        nextPts.loser = form.loser.value !== '' ? Number(form.loser.value) : bo.defaultTournamentPoints.loser;
-      }
-      patchEvent(eid, { tournamentPoints: nextPts }).then(function () { toast('Points settings saved'); });
+      patchEvent(eid, {
+        tournamentPoints: {
+          winner: form.winner && form.winner.value !== '' ? Number(form.winner.value) : bo.defaultTournamentPoints.winner,
+          loser: form.loser && form.loser.value !== '' ? Number(form.loser.value) : bo.defaultTournamentPoints.loser
+        }
+      }).then(function () { toast('Points settings saved'); });
       return;
     }
     if (form.id === 'race-form') {

@@ -376,16 +376,32 @@
     return places;
   }
 
-  /** Mean of n-1…0, plus/minus spread for each RR match. */
+  /**
+   * RR per-match points from team count n:
+   * mean = avg of 0…(n-1) = (n-1)/2
+   * spread scales with field size; winner/loser are ceiled to whole numbers.
+   */
   function rrMatchPoints(n, spread) {
     n = Math.max(Number(n) || 2, 2);
     var mean = (n - 1) / 2;
-    var k = spread != null && spread !== '' && isFinite(Number(spread)) ? Number(spread) : 1;
-    return { mean: mean, spread: k, winner: mean + k, loser: Math.max(0, mean - k) };
+    var autoSpread = Math.max(1, Math.round((n - 1) / 4));
+    var k = spread != null && spread !== '' && isFinite(Number(spread)) ? Number(spread) : autoSpread;
+    var winner = Math.ceil(mean + k);
+    var loser = Math.max(0, Math.ceil(mean - k));
+    // Keep loser strictly below winner when ceil collapses both
+    if (loser >= winner && winner > 0) loser = winner - 1;
+    return {
+      mean: mean,
+      spread: k,
+      autoSpread: autoSpread,
+      winner: winner,
+      loser: loser,
+      n: n
+    };
   }
 
-  function rrPointsFromBracket(bracket, entrants, spread) {
-    var n = (entrants || []).length || 2;
+  function rrPointsFromBracket(bracket, entrants, spread, teamCount) {
+    var n = teamCount != null ? teamCount : ((entrants || []).length || 2);
     var pts = rrMatchPoints(n, spread);
     var out = {};
     (entrants || []).forEach(function (e) { out[e] = 0; });

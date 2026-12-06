@@ -10,8 +10,8 @@
   var RECENT_KEY = 'bo.recent';
   // Placement scoring: 1st = n-1, 2nd = n-2, … last = 0 (n = teams in the event).
   // Single-elim tournaments: placements from bracket + consolation, scaled winner→loser.
-  // Round-robin: each match pays mean±spread where mean = (n-1)/2.
-  var DEFAULT_TOURNAMENT_POINTS = { winner: 3, loser: 0, spread: 1 };
+  // Round-robin: each match pays mean±autoSpread from live team count (mean = (n-1)/2).
+  var DEFAULT_TOURNAMENT_POINTS = { winner: 3, loser: 0 };
 
   function cleanCode(raw) { return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LEN); }
   function isCode(code) { return code.length === CODE_LEN && code.split('').every(function (c) { return ALPHABET.indexOf(c) !== -1; }); }
