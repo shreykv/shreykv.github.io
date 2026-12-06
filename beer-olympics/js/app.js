@@ -170,14 +170,27 @@
   }
   function playerName(id) { return (state.players[id] && state.players[id].n) || 'Player'; }
 
+  function isRoundRobinEvent(ev) {
+    return !!(ev && (ev.bracketType === 'round-robin' || (ev.bracket && ev.bracket.type === 'round-robin')));
+  }
+
   function tournamentCustom(ev) {
     if (!ev || ev.type !== 'tournament') return null;
+    if (isRoundRobinEvent(ev)) return null;
     var tp = ev.tournamentPoints || {};
     if (tp.winner == null && tp.loser == null) return null;
     return {
       winner: tp.winner != null ? Number(tp.winner) : (bo.defaultTournamentPoints.winner),
       loser: tp.loser != null ? Number(tp.loser) : (bo.defaultTournamentPoints.loser)
     };
+  }
+
+  function labelToTeamId(ev) {
+    var byLabel = {};
+    (ev.entrants || sortedTeams().map(function (t) { return t.id; })).forEach(function (tid) {
+      byLabel[teamName(tid)] = tid;
+    });
+    return byLabel;
   }
 
   function eventPointsMap(ev) {
@@ -191,17 +204,28 @@
       return out;
     }
 
-    var placements = ev.placements;
-    if (!placements && ev.type === 'tournament' && ev.bracket) {
-      var byLabel = {};
-      (ev.entrants || sortedTeams().map(function (t) { return t.id; })).forEach(function (tid) {
-        byLabel[teamName(tid)] = tid;
-      });
-      var raw = BOBracket.placementsFromBracket(ev.bracket, (ev.entrants || []).map(function (id) { return teamName(id); }));
-      placements = {};
+    // Round-robin: accumulate mean±spread per match (not placement)
+    if (ev.type === 'tournament' && isRoundRobinEvent(ev) && ev.bracket) {
+      var labels = (ev.entrants || []).map(function (id) { return teamName(id); });
+      var tp = ev.tournamentPoints || {};
+      var spread = tp.spread != null ? tp.spread : bo.defaultTournamentPoints.spread;
+      var byLabel = labelToTeamId(ev);
+      var raw = BOBracket.rrPointsFromBracket(ev.bracket, labels, spread);
       Object.keys(raw).forEach(function (label) {
         var tid = byLabel[label];
-        if (tid) placements[tid] = raw[label];
+        if (tid) out[tid] = Math.round(raw[label] * 100) / 100;
+      });
+      return out;
+    }
+
+    var placements = ev.placements;
+    if (!placements && ev.type === 'tournament' && ev.bracket) {
+      var byLabel2 = labelToTeamId(ev);
+      var rawPlaces = BOBracket.placementsFromBracket(ev.bracket, (ev.entrants || []).map(function (id) { return teamName(id); }));
+      placements = {};
+      Object.keys(rawPlaces).forEach(function (label) {
+        var tid = byLabel2[label];
+        if (tid) placements[tid] = rawPlaces[label];
       });
     }
     if (!placements && ev.type === 'race' && ev.scores) {
@@ -346,12 +370,16 @@
       order: order,
       at: Date.now()
     }, data);
+    state.events[id] = ev;
     return store.set('events/' + id, ev).then(function () { return id; });
   }
   function patchEvent(id, patch) {
     var cur = state.events[id];
     if (!cur) return Promise.reject();
-    return store.set('events/' + id, Object.assign({}, cur, patch));
+    var next = Object.assign({}, cur, patch);
+    state.events[id] = next;
+    render();
+    return store.set('events/' + id, next);
   }
 
   /* ── sheets ── */
@@ -421,7 +449,7 @@
 
   function renderEvents() {
     var list = sortedEvents();
-    var html = '<div class="section-head"><div><h2>Events</h2><p>Placement, race, manual points, or tournament brackets.</p></div>' +
+    var html = '<div class="section-head"><div><h2>Events</h2><p>Placement, race, manual points, brackets, or round-robin matchups.</p></div>' +
       (canEdit ? '<button type="button" class="btn btn--gold" data-act="new-event">Add</button>' : '') + '</div>';
     if (!list.length) {
       html += '<div class="empty"><strong>No events yet</strong>' + (canEdit ? 'Add flip cup, beer pong, or whatever you\'re playing.' : 'Waiting on the host.') + '</div>';
@@ -521,49 +549,116 @@
     return html;
   }
 
-  function renderTournament(ev) {
+  function renderMatchRow(ev, match) {
+    var p1 = match.player1, p2 = match.player2;
+    var ready = p1 && p2 && p1 !== 'TBD' && p2 !== 'TBD' && p1 !== 'BYE' && p2 !== 'BYE';
+    var html = '<div class="match" style="margin-bottom:8px">';
+    html += '<button type="button" class="' + (match.winner === p1 ? 'is-winner' : '') + '" data-act="match-win" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '" data-winner="' + esc(p1) + '" ' + (!canEdit || !ready || p1 === 'BYE' ? 'disabled' : '') + '>' + esc(p1) + '</button>';
+    html += '<div class="vs">VS</div>';
+    html += '<button type="button" class="' + (match.winner === p2 ? 'is-winner' : '') + '" data-act="match-win" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '" data-winner="' + esc(p2) + '" ' + (!canEdit || !ready || p2 === 'BYE' ? 'disabled' : '') + '>' + esc(p2) + '</button>';
+    html += '</div>';
+    if (canEdit && match.winner) {
+      html += '<button type="button" class="btn btn--ghost btn--block" style="margin-bottom:10px;min-height:40px" data-act="match-clear" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '">Clear result</button>';
+    }
+    return html;
+  }
+
+  function renderRoundRobin(ev) {
+    var n = Math.max((ev.entrants || sortedTeams()).length, 2);
+    var tp = ev.tournamentPoints || {};
+    var spread = tp.spread != null ? tp.spread : bo.defaultTournamentPoints.spread;
+    var pts = BOBracket.rrMatchPoints(n, spread);
+    var html = '';
+    if (canEdit) {
+      html += '<form id="tournament-points-form" class="btn-row" style="margin-bottom:14px;align-items:end">' +
+        '<label class="field" style="flex:1;margin:0"><span>Spread (± from avg)</span><input type="number" step="any" name="spread" value="' + esc(spread) + '"></label>' +
+        '<button class="btn btn--ghost" data-eid="' + esc(ev.id) + '" style="flex:0 0 auto">Save</button></form>';
+    }
+    html += '<p class="muted">Each match: winner ' + pts.winner + ' / loser ' + pts.loser +
+      ' (avg ' + pts.mean + ' = sum of 0…' + (n - 1) + ' ÷ ' + n + ' teams). Points add up across matchups.</p>';
+
+    if (!ev.bracket) {
+      if (!canEdit) return html + '<div class="empty">Matchups not started.</div>';
+      if (sortedTeams().length < 2) return html + '<div class="empty"><strong>Need 2+ teams</strong>Draft teams first.</div>';
+      html += '<button type="button" class="btn btn--gold btn--block" data-act="rr-random" data-id="' + esc(ev.id) + '">Randomize all matchups</button>';
+      html += '<button type="button" class="btn btn--ghost btn--block" style="margin-top:8px" data-act="rr-manual" data-id="' + esc(ev.id) + '">Build matchups yourself</button>';
+      return html;
+    }
+
+    var matches = (ev.bracket.rounds && ev.bracket.rounds[0]) || [];
+    html += '<h3 style="margin:14px 0 8px;font:800 .9rem var(--f)">Matchups</h3>';
+    if (!matches.length) html += '<p class="muted">No matchups yet — add pairs below.</p>';
+    matches.forEach(function (match) { html += renderMatchRow(ev, match); });
+
+    if (canEdit) {
+      var picked = state.draft.rrPick;
+      html += '<div class="field" style="margin-top:14px"><span>Add matchup' + (picked ? ' — tap opponent for <b>' + esc(picked) + '</b>' : ' — tap first team') + '</span><div class="seg">';
+      (ev.entrants || sortedTeams().map(function (t) { return t.id; })).forEach(function (tid) {
+        var label = teamName(tid);
+        var on = picked === label;
+        html += '<button type="button" class="' + (on ? 'is-on' : '') + '" data-act="rr-pick" data-eid="' + esc(ev.id) + '" data-label="' + esc(label) + '">' + esc(label) + '</button>';
+      });
+      html += '</div></div>';
+      html += '<div class="btn-row" style="margin-top:8px">';
+      html += '<button type="button" class="btn btn--ghost" data-act="rr-random" data-id="' + esc(ev.id) + '">Re-randomize</button>';
+      if (picked) html += '<button type="button" class="btn btn--ghost" data-act="rr-pick-clear">Cancel pick</button>';
+      html += '</div>';
+    }
+
+    if (canEdit && matches.length && BOBracket.allMatchesComplete(ev.bracket)) {
+      html += '<button type="button" class="btn btn--gold btn--block" style="margin-top:14px" data-act="rr-finish" data-id="' + esc(ev.id) + '">Mark matchups done</button>';
+    }
+    return html;
+  }
+
+  function renderSingleElim(ev) {
     var html = '';
     var tp = ev.tournamentPoints || Object.assign({}, bo.defaultTournamentPoints);
     if (canEdit) {
       html += '<form id="tournament-points-form" class="btn-row" style="margin-bottom:14px;align-items:end">' +
-        '<label class="field" style="flex:1;margin:0"><span>Winner pts</span><input type="number" name="winner" value="' + esc(tp.winner) + '"></label>' +
-        '<label class="field" style="flex:1;margin:0"><span>Loser pts</span><input type="number" name="loser" value="' + esc(tp.loser) + '"></label>' +
+        '<label class="field" style="flex:1;margin:0"><span>1st place pts</span><input type="number" name="winner" value="' + esc(tp.winner) + '"></label>' +
+        '<label class="field" style="flex:1;margin:0"><span>Last place pts</span><input type="number" name="loser" value="' + esc(tp.loser) + '"></label>' +
         '<button class="btn btn--ghost" data-eid="' + esc(ev.id) + '" style="flex:0 0 auto">Save</button></form>' +
-        '<p class="muted" style="margin:-6px 0 14px">Places between scale evenly from winner → loser. Leave blank defaults (' +
-        esc(bo.defaultTournamentPoints.winner) + ' / ' + esc(bo.defaultTournamentPoints.loser) + ').</p>';
+        '<p class="muted" style="margin:-6px 0 14px">Placements (with 3rd / 5th consolation) scale evenly from 1st → last.</p>';
     } else {
-      html += '<p class="muted">Tournament points: winner ' + esc(tp.winner) + ', loser ' + esc(tp.loser) + '.</p>';
+      html += '<p class="muted">Placement points: 1st ' + esc(tp.winner) + ' → last ' + esc(tp.loser) + '.</p>';
     }
     if (!ev.bracket) {
       if (!canEdit) return html + '<div class="empty">Bracket not started.</div>';
       if (sortedTeams().length < 2) return html + '<div class="empty"><strong>Need 2+ teams</strong>Draft teams before generating a bracket.</div>';
-      html += '<div class="field"><span>Bracket type</span><div class="seg" id="br-type"><button type="button" data-act="br-pick" data-br="single-elimination" class="is-on">Single elim</button><button type="button" data-act="br-pick" data-br="round-robin">Round robin</button></div></div>';
       html += '<button type="button" class="btn btn--gold btn--block" data-act="gen-bracket" data-id="' + esc(ev.id) + '">Generate bracket</button>';
       return html;
     }
     var bracket = ev.bracket;
+    BOBracket.fillConsolation(bracket);
     (bracket.rounds || []).forEach(function (round, ri) {
       html += '<h3 style="margin:14px 0 8px;font:800 .9rem var(--f)">' + esc(BOBracket.roundLabel(bracket, ri)) + '</h3>';
-      round.forEach(function (match) {
-        var p1 = match.player1, p2 = match.player2;
-        var ready = p1 && p2 && p1 !== 'TBD' && p2 !== 'TBD' && p1 !== 'BYE' && p2 !== 'BYE';
-        html += '<div class="match" style="margin-bottom:8px">';
-        html += '<button type="button" class="' + (match.winner === p1 ? 'is-winner' : '') + '" data-act="match-win" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '" data-winner="' + esc(p1) + '" ' + (!canEdit || !ready || p1 === 'BYE' ? 'disabled' : '') + '>' + esc(p1) + '</button>';
-        html += '<div class="vs">VS</div>';
-        html += '<button type="button" class="' + (match.winner === p2 ? 'is-winner' : '') + '" data-act="match-win" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '" data-winner="' + esc(p2) + '" ' + (!canEdit || !ready || p2 === 'BYE' ? 'disabled' : '') + '>' + esc(p2) + '</button>';
-        html += '</div>';
-        if (canEdit && match.winner) {
-          html += '<button type="button" class="btn btn--ghost btn--block" style="margin-bottom:10px;min-height:40px" data-act="match-clear" data-eid="' + esc(ev.id) + '" data-mid="' + esc(match.id) + '">Clear result</button>';
-        }
-      });
+      round.forEach(function (match) { html += renderMatchRow(ev, match); });
     });
+    var placement = bracket.placement || [];
+    if (placement.length) {
+      html += '<h3 style="margin:18px 0 8px;font:800 .9rem var(--f)">Consolation</h3>';
+      placement.forEach(function (match) {
+        if (match.player1 === 'TBD' && match.player2 === 'TBD') {
+          html += '<p class="muted" style="margin:0 0 8px">' + esc(match.label) + ' — waiting on earlier results</p>';
+          return;
+        }
+        html += '<p class="muted" style="margin:0 0 4px">' + esc(match.label) + '</p>';
+        html += renderMatchRow(ev, match);
+      });
+    }
     var champ = BOBracket.champion(bracket);
     if (champ) {
       html += '<div class="empty" style="margin-top:12px"><strong>Champion: ' + esc(champ) + '</strong>';
-      if (canEdit) html += '<button type="button" class="btn btn--gold btn--block" style="margin-top:12px" data-act="apply-medals" data-id="' + esc(ev.id) + '">Apply medal points & finish</button>';
+      if (canEdit) html += '<button type="button" class="btn btn--gold btn--block" style="margin-top:12px" data-act="apply-medals" data-id="' + esc(ev.id) + '">Apply placement points & finish</button>';
       html += '</div>';
     }
     return html;
+  }
+
+  function renderTournament(ev) {
+    if (isRoundRobinEvent(ev)) return renderRoundRobin(ev);
+    return renderSingleElim(ev);
   }
 
   function renderPlacementForm(ev) {
@@ -687,7 +782,10 @@
     if (!d.type) d.type = 'placement';
     if (d.winnerPts == null) d.winnerPts = bo.defaultTournamentPoints.winner;
     if (d.loserPts == null) d.loserPts = bo.defaultTournamentPoints.loser;
+    if (d.spread == null) d.spread = bo.defaultTournamentPoints.spread;
     var n = Math.max(sortedTeams().length, 2);
+    var isRR = d.type === 'tournament' && d.bracketType === 'round-robin';
+    var rrPts = BOBracket.rrMatchPoints(n, d.spread);
     return '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>New event</h2></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>' +
       '<form id="new-event-form">' +
       '<label class="field"><span>Name</span><input name="n" required maxlength="60" placeholder="Flip cup" value="' + esc(d.n || '') + '"></label>' +
@@ -697,14 +795,17 @@
       }).join('') +
       '</div></div>' +
       (d.type === 'tournament'
-        ? '<div class="field"><span>Bracket</span><div class="seg" id="new-br">' +
-          '<button type="button" class="' + ((d.bracketType || 'single-elimination') === 'single-elimination' ? 'is-on' : '') + '" data-act="pick-br" data-br="single-elimination">Single elim</button>' +
-          '<button type="button" class="' + (d.bracketType === 'round-robin' ? 'is-on' : '') + '" data-act="pick-br" data-br="round-robin">Round robin</button></div></div>' +
-          '<div class="btn-row"><label class="field" style="flex:1"><span>Winner points</span><input type="number" name="winnerPts" value="' + esc(d.winnerPts) + '"></label>' +
-          '<label class="field" style="flex:1"><span>Loser points</span><input type="number" name="loserPts" value="' + esc(d.loserPts) + '"></label></div>' +
-          '<p class="muted">Middle places scale evenly between winner and loser.</p>'
+        ? '<div class="field"><span>Format</span><div class="seg" id="new-br">' +
+          '<button type="button" class="' + (!isRR ? 'is-on' : '') + '" data-act="pick-br" data-br="single-elimination">Single elim</button>' +
+          '<button type="button" class="' + (isRR ? 'is-on' : '') + '" data-act="pick-br" data-br="round-robin">Round robin</button></div></div>' +
+          (isRR
+            ? '<label class="field"><span>Spread (± from average)</span><input type="number" step="any" name="spread" value="' + esc(d.spread) + '"></label>' +
+              '<p class="muted">Matchups only (no bracket). Each match: winner ' + rrPts.winner + ' / loser ' + rrPts.loser + ' around avg ' + rrPts.mean + '.</p>'
+            : '<div class="btn-row"><label class="field" style="flex:1"><span>1st place pts</span><input type="number" name="winnerPts" value="' + esc(d.winnerPts) + '"></label>' +
+              '<label class="field" style="flex:1"><span>Last place pts</span><input type="number" name="loserPts" value="' + esc(d.loserPts) + '"></label></div>' +
+              '<p class="muted">Bracket + consolation for 3rd/5th. Places scale from 1st → last.</p>')
         : '<p class="muted">Placement / race scoring: 1st gets ' + (n - 1) + ' pts with ' + n + ' teams, then −1 per place (last gets 0).</p>') +
-      '<button class="btn btn--gold btn--block">Create event</button></form>';
+      '<button class="btn btn--gold btn--block" type="submit">Create event</button></form>';
   }
 
   function renderEditDaySheet() {
@@ -757,6 +858,7 @@
       if (form.n) state.draft.n = form.n.value;
       if (form.winnerPts) state.draft.winnerPts = form.winnerPts.value;
       if (form.loserPts) state.draft.loserPts = form.loserPts.value;
+      if (form.spread) state.draft.spread = form.spread.value;
     }
     var dayForm = document.getElementById('day-form');
     if (dayForm) {
@@ -823,10 +925,12 @@
     if (act === 'close-sheet') { closeSheet(); return; }
     if (act === 'pick-type') {
       state.draft.type = el.getAttribute('data-type');
+      if (state.draft.type === 'tournament' && !state.draft.bracketType) state.draft.bracketType = 'single-elimination';
       var form = el.closest('form');
       if (form && form.n) state.draft.n = form.n.value;
       if (form && form.winnerPts) state.draft.winnerPts = form.winnerPts.value;
       if (form && form.loserPts) state.draft.loserPts = form.loserPts.value;
+      if (form && form.spread) state.draft.spread = form.spread.value;
       render();
       return;
     }
@@ -836,6 +940,7 @@
       if (formBr && formBr.n) state.draft.n = formBr.n.value;
       if (formBr && formBr.winnerPts) state.draft.winnerPts = formBr.winnerPts.value;
       if (formBr && formBr.loserPts) state.draft.loserPts = formBr.loserPts.value;
+      if (formBr && formBr.spread) state.draft.spread = formBr.spread.value;
       render();
       return;
     }
@@ -854,7 +959,8 @@
         type: 'placement',
         bracketType: 'single-elimination',
         winnerPts: bo.defaultTournamentPoints.winner,
-        loserPts: bo.defaultTournamentPoints.loser
+        loserPts: bo.defaultTournamentPoints.loser,
+        spread: bo.defaultTournamentPoints.spread
       };
       openSheet('new-event');
       return;
@@ -869,7 +975,7 @@
       return;
     }
 
-    if (!canEdit && ['del-player', 'del-team', 'random-teams', 'clear-teams', 'toggle-mode', 'set-status', 'match-win', 'fab-score'].indexOf(act) >= 0) return;
+    if (!canEdit && ['del-player', 'del-team', 'random-teams', 'clear-teams', 'toggle-mode', 'set-status', 'match-win', 'match-clear', 'fab-score', 'gen-bracket', 'rr-random', 'rr-manual', 'rr-pick', 'rr-finish', 'apply-medals', 'set-place'].indexOf(act) >= 0) return;
 
     if (act === 'fab-score') {
       var live = sortedEvents().find(function (ev) { return ev.status === 'live'; }) || sortedEvents()[0];
@@ -894,11 +1000,16 @@
       saveDay({ teamMode: state.day.teamMode === 'singles' ? 'doubles' : 'singles' }); return;
     }
     if (act === 'set-status') {
-      patchEvent(id, { status: el.getAttribute('data-status') }); return;
+      var st = el.getAttribute('data-status');
+      patchEvent(id, { status: st }).then(function () {
+        toast(st === 'done' ? 'Marked done' : st === 'live' ? 'Set live' : 'Status updated');
+      });
+      return;
     }
     if (act === 'rename-event') {
       var name = prompt('Event name', state.events[id] && state.events[id].n);
-      if (name) patchEvent(id, { n: name.trim().slice(0, 60) }); return;
+      if (name) patchEvent(id, { n: name.trim().slice(0, 60) }).then(function () { toast('Renamed'); });
+      return;
     }
     if (act === 'del-event') {
       if (confirm('Delete this event?')) { store.del('events/' + id); closeSheet(); } return;
@@ -911,20 +1022,84 @@
       var placements = Object.assign({}, (ev && ev.placements) || {});
       if (place === 0) delete placements[tid];
       else placements[tid] = place;
-      patchEvent(eid, { placements: placements, status: ev.status === 'pending' ? 'live' : ev.status });
+      var nTeams = Math.max(sortedTeams().length, 1);
+      var pts = place > 0 ? pointsForPlace(place, nTeams) : null;
+      patchEvent(eid, { placements: placements, status: ev.status === 'pending' ? 'live' : ev.status }).then(function () {
+        toast(place > 0 ? teamName(tid) + ' → ' + ordinal(place) + ' (' + pts + ' pts)' : teamName(tid) + ' place cleared');
+      });
       return;
     }
     if (act === 'gen-bracket') {
-      var panel = el.closest('.sheet-panel');
-      var brType = 'single-elimination';
-      var on = panel && panel.querySelector('#br-type .is-on');
-      if (on) brType = on.getAttribute('data-br');
       var entrants = sortedTeams().map(function (t) { return t.id; });
       var labels = entrants.map(teamName);
-      var bracket = BOBracket.generateBracket(labels, brType, 'random');
       var cur = state.events[id] || {};
+      var brType = cur.bracketType || 'single-elimination';
+      var bracket = BOBracket.generateBracket(labels, brType, 'random');
       var tPts = cur.tournamentPoints || Object.assign({}, bo.defaultTournamentPoints);
-      patchEvent(id, { bracket: bracket, bracketType: brType, entrants: entrants, tournamentPoints: tPts, status: 'live' });
+      patchEvent(id, { bracket: bracket, bracketType: brType, entrants: entrants, tournamentPoints: tPts, status: 'live' }).then(function () {
+        toast(brType === 'round-robin' ? 'Matchups ready' : 'Bracket generated');
+      });
+      return;
+    }
+    if (act === 'rr-random') {
+      var entrantsRr = sortedTeams().map(function (t) { return t.id; });
+      if (entrantsRr.length < 2) { toast('Need 2+ teams'); return; }
+      var labelsRr = entrantsRr.map(teamName);
+      var curRr = state.events[id] || {};
+      var tPtsRr = Object.assign({ spread: bo.defaultTournamentPoints.spread }, curRr.tournamentPoints || {});
+      patchEvent(id, {
+        bracket: BOBracket.generateRoundRobin(BOBracket.shuffle(labelsRr)),
+        bracketType: 'round-robin',
+        entrants: entrantsRr,
+        tournamentPoints: tPtsRr,
+        status: 'live'
+      }).then(function () { toast('Random matchups set'); });
+      return;
+    }
+    if (act === 'rr-manual') {
+      var entrantsM = sortedTeams().map(function (t) { return t.id; });
+      if (entrantsM.length < 2) { toast('Need 2+ teams'); return; }
+      var curM = state.events[id] || {};
+      var tPtsM = Object.assign({ spread: bo.defaultTournamentPoints.spread }, curM.tournamentPoints || {});
+      state.draft.rrPick = null;
+      patchEvent(id, {
+        bracket: BOBracket.emptyRoundRobin(),
+        bracketType: 'round-robin',
+        entrants: entrantsM,
+        tournamentPoints: tPtsM,
+        status: 'live'
+      }).then(function () { toast('Add matchups by tapping two teams'); });
+      return;
+    }
+    if (act === 'rr-pick-clear') {
+      state.draft.rrPick = null;
+      render();
+      return;
+    }
+    if (act === 'rr-pick') {
+      var eidPick = el.getAttribute('data-eid');
+      var label = el.getAttribute('data-label');
+      var evPick = state.events[eidPick];
+      if (!evPick || !evPick.bracket) return;
+      if (!state.draft.rrPick) {
+        state.draft.rrPick = label;
+        render();
+        return;
+      }
+      if (state.draft.rrPick === label) {
+        state.draft.rrPick = null;
+        render();
+        return;
+      }
+      var bracketPick = JSON.parse(JSON.stringify(evPick.bracket));
+      var ok = BOBracket.addMatchup(bracketPick, state.draft.rrPick, label);
+      state.draft.rrPick = null;
+      if (!ok) { toast('That matchup already exists'); render(); return; }
+      patchEvent(eidPick, { bracket: bracketPick }).then(function () { toast('Matchup added'); });
+      return;
+    }
+    if (act === 'rr-finish') {
+      patchEvent(id, { status: 'done' }).then(function () { toast('Round robin finished'); });
       return;
     }
     if (act === 'match-win') {
@@ -935,7 +1110,9 @@
       if (!ev || !ev.bracket) return;
       var bracket = JSON.parse(JSON.stringify(ev.bracket));
       BOBracket.recordResult(bracket, mid, winner);
-      patchEvent(eid, { bracket: bracket });
+      patchEvent(eid, { bracket: bracket, status: ev.status === 'pending' ? 'live' : ev.status }).then(function () {
+        toast(winner + ' wins');
+      });
       return;
     }
     if (act === 'match-clear') {
@@ -944,7 +1121,7 @@
       var ev = state.events[eid];
       var bracket = JSON.parse(JSON.stringify(ev.bracket));
       BOBracket.clearResult(bracket, mid);
-      patchEvent(eid, { bracket: bracket });
+      patchEvent(eid, { bracket: bracket }).then(function () { toast('Result cleared'); });
       return;
     }
     if (act === 'apply-medals') {
@@ -956,7 +1133,7 @@
       Object.keys(raw).forEach(function (label) {
         if (byLabel[label]) placements[byLabel[label]] = raw[label];
       });
-      patchEvent(id, { placements: placements, status: 'done' }).then(function () { toast('Medal points applied'); });
+      patchEvent(id, { placements: placements, status: 'done' }).then(function () { toast('Placement points applied'); });
       return;
     }
     if (act === 'pick-player') {
@@ -1016,10 +1193,16 @@
       var data = { n: n, type: type };
       if (type === 'tournament') {
         data.bracketType = state.draft.bracketType || 'single-elimination';
-        data.tournamentPoints = {
-          winner: form.winnerPts && form.winnerPts.value !== '' ? Number(form.winnerPts.value) : bo.defaultTournamentPoints.winner,
-          loser: form.loserPts && form.loserPts.value !== '' ? Number(form.loserPts.value) : bo.defaultTournamentPoints.loser
-        };
+        if (data.bracketType === 'round-robin') {
+          data.tournamentPoints = {
+            spread: form.spread && form.spread.value !== '' ? Number(form.spread.value) : bo.defaultTournamentPoints.spread
+          };
+        } else {
+          data.tournamentPoints = {
+            winner: form.winnerPts && form.winnerPts.value !== '' ? Number(form.winnerPts.value) : bo.defaultTournamentPoints.winner,
+            loser: form.loserPts && form.loserPts.value !== '' ? Number(form.loserPts.value) : bo.defaultTournamentPoints.loser
+          };
+        }
       }
       createEvent(data).then(function (id) { openSheet('event', { id: id }); toast('Event created'); });
       return;
@@ -1037,12 +1220,18 @@
       var btn = form.querySelector('button');
       var eid = btn && btn.getAttribute('data-eid');
       if (!eid) return;
-      patchEvent(eid, {
-        tournamentPoints: {
-          winner: form.winner.value !== '' ? Number(form.winner.value) : bo.defaultTournamentPoints.winner,
-          loser: form.loser.value !== '' ? Number(form.loser.value) : bo.defaultTournamentPoints.loser
-        }
-      }).then(function () { toast('Tournament points saved'); });
+      var curEv = state.events[eid] || {};
+      var nextPts = Object.assign({}, curEv.tournamentPoints || {});
+      if (form.spread) {
+        nextPts.spread = form.spread.value !== '' ? Number(form.spread.value) : bo.defaultTournamentPoints.spread;
+      }
+      if (form.winner) {
+        nextPts.winner = form.winner.value !== '' ? Number(form.winner.value) : bo.defaultTournamentPoints.winner;
+      }
+      if (form.loser) {
+        nextPts.loser = form.loser.value !== '' ? Number(form.loser.value) : bo.defaultTournamentPoints.loser;
+      }
+      patchEvent(eid, { tournamentPoints: nextPts }).then(function () { toast('Points settings saved'); });
       return;
     }
     if (form.id === 'race-form') {
