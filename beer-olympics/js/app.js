@@ -91,12 +91,24 @@
     function ingest(col, rows) {
       var map = {};
       rows.forEach(function (r) { map[r.id] = r.data; });
+      var prev =
+        col === 'meta' ? state.day :
+        col === 'players' ? state.players :
+        col === 'teams' ? state.teams :
+        col === 'events' ? state.events : null;
+      var nextPayload = col === 'meta' ? (map.day || state.day) : map;
+      var unchanged = state.ready && prev != null && JSON.stringify(prev) === JSON.stringify(nextPayload);
       if (col === 'meta') {
         if (map.day) state.day = Object.assign({}, map.day);
       } else if (col === 'players') state.players = map;
       else if (col === 'teams') state.teams = map;
       else if (col === 'events') state.events = map;
       state.ready = true;
+      // Never rebuild the DOM while a sheet is open — poll remounts steal focus and wipe typing.
+      if (unchanged || state.sheet) {
+        renderChrome();
+        return;
+      }
       render();
     }
     ['meta', 'players', 'teams', 'events'].forEach(function (col) {
@@ -343,13 +355,21 @@
   }
 
   /* ── sheets ── */
+  function pauseLiveSync() {
+    if (store && typeof store.pausePoll === 'function') store.pausePoll();
+  }
+  function resumeLiveSync() {
+    if (store && typeof store.resumePoll === 'function') store.resumePoll();
+  }
   function openSheet(name, data) {
     state.sheet = { name: name, data: data || {} };
+    pauseLiveSync();
     render();
   }
   function closeSheet() {
     state.sheet = null;
     state.draft = {};
+    resumeLiveSync();
     render();
   }
 
@@ -689,10 +709,12 @@
 
   function renderEditDaySheet() {
     var n = Math.max(sortedTeams().length, 2);
+    var title = state.draft._dayTitle != null ? state.draft._dayTitle : (state.day.title || '');
+    var place = state.draft._dayPlace != null ? state.draft._dayPlace : (state.day.place || '');
     return '<div class="sheet-handle"></div><div class="sheet-head"><div><h2>Day settings</h2></div><button type="button" class="sheet-close" data-act="close-sheet" aria-label="Close">✕</button></div>' +
       '<form id="day-form">' +
-      '<label class="field"><span>Name</span><input name="title" required maxlength="60" value="' + esc(state.day.title || '') + '"></label>' +
-      '<label class="field"><span>Place</span><input name="place" maxlength="60" value="' + esc(state.day.place || '') + '"></label>' +
+      '<label class="field"><span>Name</span><input name="title" required maxlength="60" value="' + esc(title) + '"></label>' +
+      '<label class="field"><span>Place</span><input name="place" maxlength="60" value="' + esc(place) + '"></label>' +
       '<p class="muted">Scoring: with ' + n + ' teams, 1st = ' + (n - 1) + ', 2nd = ' + (n - 2) + ', … last = 0. Tournaments set their own winner/loser points.</p>' +
       '<button class="btn btn--gold btn--block">Save</button></form>';
   }
@@ -728,7 +750,23 @@
     }
   }
 
+  function syncOpenSheetDraft() {
+    if (!state.sheet) return;
+    var form = document.getElementById('new-event-form');
+    if (form) {
+      if (form.n) state.draft.n = form.n.value;
+      if (form.winnerPts) state.draft.winnerPts = form.winnerPts.value;
+      if (form.loserPts) state.draft.loserPts = form.loserPts.value;
+    }
+    var dayForm = document.getElementById('day-form');
+    if (dayForm) {
+      state.draft._dayTitle = dayForm.title && dayForm.title.value;
+      state.draft._dayPlace = dayForm.place && dayForm.place.value;
+    }
+  }
+
   function render() {
+    syncOpenSheetDraft();
     var root = document.getElementById('app');
     if (tvMode) {
       root.className = 'app is-tv';

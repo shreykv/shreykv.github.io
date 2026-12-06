@@ -138,8 +138,11 @@
       try {
         var s = await call('POST', 'rpc/olympics_state', { p_board: board });
         if (!s || !s.cols || typeof s.cols !== 'object') throw new Error('Invalid board');
-        cols = s.cols;
-        tell();
+        var next = s.cols;
+        var same = cols && JSON.stringify(cols) === JSON.stringify(next);
+        cols = next;
+        if (!same) tell();
+        else health(true);
       } catch (e) {
         health(false);
       } finally {
@@ -165,7 +168,14 @@
       pull();
     }
 
-    function resume() { if (!document.hidden) pull(); }
+    var paused = false;
+    function tick() { if (!paused && !document.hidden) pull(); }
+    function resume() { tick(); }
+    function pausePoll() { paused = true; }
+    function resumePoll() {
+      paused = false;
+      tick();
+    }
 
     return {
       kind: 'supabase',
@@ -177,7 +187,7 @@
         set.add(next);
         if (cols) Promise.resolve().then(function () { if (set.has(next)) next(list(col), {}); });
         if (!timer) {
-          timer = setInterval(function () { if (!document.hidden) pull(); }, pollMs || 2500);
+          timer = setInterval(tick, pollMs || 2500);
           document.addEventListener('visibilitychange', resume);
           window.addEventListener('online', resume);
           pull();
@@ -195,7 +205,9 @@
       set: set,
       update: update,
       del: del,
-      pull: pull
+      pull: pull,
+      pausePoll: pausePoll,
+      resumePoll: resumePoll
     };
   }
 
