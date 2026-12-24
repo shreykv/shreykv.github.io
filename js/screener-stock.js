@@ -35,7 +35,7 @@ const ScreenerStocks = {
     beta:             { label: 'Beta', format: 'ratio', group: 'Balance sheet and size' },
   },
 
-  GROWTH_NOTE: '5Y growth uses the longest history Yahoo provides, which is about three years for almost every stock.',
+  GROWTH_NOTE: '5Y growth comes from SEC filings. It’s left blank for companies without five comparable years, such as recent listings and some that sold or spun off a business.',
 
   _stocks: null,
 
@@ -205,7 +205,7 @@ const screenerStockPage = {
       ${this.sectorHtml(stock, peers)}
       <h2 class="section-title">Price</h2>
       ${this.priceHtml(stock, prices)}
-      <p class="screener-disclaimer">For educational and personal interest only. Not financial advice. Data comes from Yahoo Finance and may be delayed, incomplete or wrong.</p>`;
+      <p class="screener-disclaimer">For educational and personal interest only. Not financial advice. Data comes from Yahoo Finance and SEC filings and may be delayed, incomplete or wrong.</p>`;
   },
 
   strategiesHtml(stock, history) {

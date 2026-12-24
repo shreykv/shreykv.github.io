@@ -369,8 +369,9 @@ class Screener {
         <div class="screener-methodology">
           <p class="muted">
             Fundamentals are pulled weekly from Yahoo Finance via the open-source
-            <code>yfinance</code> library, and every S&amp;P 500 stock is checked against
-            each strategy's rules. A stock <strong>qualifies</strong> when it passes every
+            <code>yfinance</code> library, and three- and five-year growth comes from
+            companies' SEC filings. Every S&amp;P 500 stock is checked against each
+            strategy's rules. A stock <strong>qualifies</strong> when it passes every
             rule. Stocks that miss exactly one are listed as <strong>near misses</strong>,
             with the missed rule marked. Missing data counts as a miss. If too much of a
             week's data is missing, that week is held back instead of published.
@@ -385,9 +386,9 @@ class Screener {
 
         <p class="screener-disclaimer">
           For educational and personal interest only. Not financial advice. Data may be
-          delayed, incomplete, or contain errors. 5Y growth uses the longest history Yahoo
-          provides, about three years for almost every stock, so it tends to understate
-          true five-year growth.
+          delayed, incomplete, or contain errors. 5Y growth is left blank for companies
+          without five comparable years, such as recent listings and some that sold or
+          spun off a business.
         </p>
       </section>
     `;
