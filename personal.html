@@ -385,6 +385,8 @@
   <script src="js/migrate-data.js"></script>
   <script src="js/screener-performance.js"></script>
   <script src="js/screener.js"></script>
+  <script src="js/screener-stock.js"></script>
+  <script src="js/screener-builder.js"></script>
   
   <script>
     // ==========================================================================
@@ -584,7 +586,7 @@
 
     function onPublicRoute() {
       const path = router.getCurrentPath();
-      return path === '/personal/screener' || path.startsWith('/personal/tournament/watch/');
+      return path === '/personal/screener' || path.startsWith('/personal/screener/') || path.startsWith('/personal/tournament/watch/');
     }
 
     document.querySelector('.auth-visitor a[href^="#"]').addEventListener('click', e => {
@@ -860,6 +862,21 @@
         updateActiveNav('nav-screener');
         screener.init();
       });
+
+      const screenerPage = (title, render) => () => {
+        authModal.style.display = 'none';
+        document.getElementById('app-content').innerHTML = '<div id="screener-content"></div>';
+        document.title = title;
+        updateActiveNav('nav-screener');
+        window.scrollTo({ top: 0, behavior: 'instant' });   // links to these sit far down long tables
+        render();
+      };
+      router.register('/personal/screener/stock/:ticker', screenerPage('Stock Strategy Screener — Shrey Vasisht',
+        () => screenerStockPage.init(router.getParams('/personal/screener/stock/:ticker').ticker)));
+      router.register('/personal/screener/build', screenerPage('Build your own strategy — Shrey Vasisht',
+        () => screenerBuilder.init('')));
+      router.register('/personal/screener/build/:rules', screenerPage('Build your own strategy — Shrey Vasisht',
+        () => screenerBuilder.init(router.getParams('/personal/screener/build/:rules').rules)));
       
       // Handle direct access to personal.html (no hash)
       if (!window.location.hash && window.location.pathname.includes('personal')) {

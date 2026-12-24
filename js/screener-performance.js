@@ -246,7 +246,7 @@
     }
   }
 
-  const moduleApi = { computePerformance, init };
+  const moduleApi = { computePerformance, init, ensureChartJs };
   if (typeof module !== 'undefined' && module.exports) module.exports = moduleApi;
   global.ScreenerPerformance = moduleApi;
 })(typeof window !== 'undefined' ? window : globalThis);

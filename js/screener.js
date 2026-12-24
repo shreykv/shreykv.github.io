@@ -28,10 +28,11 @@ class Screener {
     this.renderToolbar();
     await this.loadPicks();
     this.renderStrategies();
-    await this.renderPerformance();
+    await Promise.all([this.renderChanges(), this.renderPerformance()]);
   }
 
   bindShellEvents(container) {
+    ScreenerStocks.bindNav(container);
     if (container.dataset.screenerBound) return;
     container.dataset.screenerBound = '1';
     container.addEventListener('click', e => {
@@ -39,7 +40,8 @@ class Screener {
     });
     container.addEventListener('change', e => {
       if (e.target.id === 'screener-week') {
-        this.selectedSnapshotId = e.target.value || null;
+        // Option values are text; snapshot ids are numbers.
+        this.selectedSnapshotId = this.snapshots.find(s => String(s.id) === e.target.value)?.id ?? null;
         this.reloadTables();
       }
     });
@@ -115,6 +117,7 @@ class Screener {
     if (metaEl) metaEl.innerHTML = '<span class="muted">Loading picks…</span>';
     await this.loadPicks();
     this.renderStrategies();
+    await this.renderChanges();
   }
 
   async retry() {
@@ -126,7 +129,7 @@ class Screener {
     this.renderToolbar();
     await this.loadPicks();
     this.renderStrategies();
-    await this.renderPerformance();
+    await Promise.all([this.renderChanges(), this.renderPerformance()]);
   }
 
   // ==========================================================================
@@ -279,6 +282,9 @@ class Screener {
 
   static STALE_AFTER_DAYS = 10;
 
+  // Sectors left out by strategies marked excludesSectors.
+  static EXCLUDED_SECTORS = ['Financial Services', 'Basic Materials', 'Energy', 'Utilities', 'Real Estate'];
+
   static STRATEGY_ORDER = Object.keys(Screener.STRATEGY_INFO);
 
   static passes(rule, value) {
@@ -289,6 +295,43 @@ class Screener {
     return (rule.op === 'from' ? v >= lo : v > lo) && v < hi;
   }
 
+  // How one stock does against one strategy.
+  static evaluate(key, stock) {
+    const info = Screener.STRATEGY_INFO[key];
+    const total = info.criteria.length;
+    if (info.excludesSectors && Screener.EXCLUDED_SECTORS.includes(stock.sector)) {
+      return { status: 'excluded', missed: info.criteria, total };
+    }
+    const missed = info.criteria.filter(c => !Screener.passes(c, stock[c.metric]));
+    return { status: ['qualifies', 'near'][missed.length] || 'no', missed, total };
+  }
+
+  // Who started or stopped qualifying between two weeks, and the rule that
+  // decided it when the stock was one rule away on the other side.
+  static diffWeeks(before, after) {
+    const index = picks => new Map(picks.map(p => [`${p.strategyKey}|${p.ticker}`, p]));
+    const qualifies = p => Boolean(p) && p.criteriaMet === p.criteriaTotal;
+    const [old, now] = [index(before), index(after)];
+    const changes = [];
+    for (const id of new Set([...old.keys(), ...now.keys()])) {
+      const [a, b] = [old.get(id), now.get(id)];
+      if (qualifies(a) === qualifies(b)) continue;
+      const joined = qualifies(b);
+      const pick = b || a;
+      const nearMiss = joined ? a : b;
+      const rule = nearMiss && Screener.STRATEGY_INFO[pick.strategyKey]?.criteria
+        .find(c => !Screener.passes(c, nearMiss[c.metric]));
+      changes.push({
+        joined, ticker: pick.ticker, name: pick.name, strategyKey: pick.strategyKey,
+        rule: rule || null, from: rule ? a[rule.metric] : null, to: rule ? b[rule.metric] : null,
+      });
+    }
+    const order = c => Screener.STRATEGY_ORDER.indexOf(c.strategyKey);
+    return changes
+      .filter(c => order(c) >= 0)
+      .sort((x, y) => order(x) - order(y) || x.ticker.localeCompare(y.ticker));
+  }
+
   // ==========================================================================
   // Rendering
   // ==========================================================================
@@ -296,6 +339,7 @@ class Screener {
   renderShell() {
     return `
       <section class="screener-shell">
+        ${ScreenerStocks.navHtml('strategies')}
         <header class="screener-header">
           <h1>Strategy Screener</h1>
           <p class="muted">
@@ -307,6 +351,8 @@ class Screener {
             <span class="muted">Loading latest picks…</span>
           </div>
         </header>
+
+        <div id="screener-changes"></div>
 
         <div id="screener-strategies">
           <div class="screener-loading">Loading…</div>
@@ -340,8 +386,8 @@ class Screener {
         <p class="screener-disclaimer">
           For educational and personal interest only. Not financial advice. Data may be
           delayed, incomplete, or contain errors. 5Y growth uses the longest history Yahoo
-          provides, usually three to four years, so it tends to understate true five-year
-          growth.
+          provides, about three years for almost every stock, so it tends to understate
+          true five-year growth.
         </p>
       </section>
     `;
@@ -361,6 +407,63 @@ class Screener {
       text = `The weekly update is late. These results are ${days} days old.`;
     }
     el.innerHTML = text ? `<p class="screener-notice">${this.escape(text)}</p>` : '';
+  }
+
+  async renderChanges() {
+    const el = document.getElementById('screener-changes');
+    if (!el) return;
+    const weekId = this.selectedSnapshotId;
+    const at = this.snapshots.findIndex(s => s.id === weekId);
+    const previous = this.snapshots[at + 1];
+    if (at < 0 || !previous || this.error || !(this.latest || []).length) {
+      el.innerHTML = '';
+      return;
+    }
+    let before;
+    try {
+      before = await api.getScreenerPicksBySnapshotId(previous.id);
+    } catch (err) {
+      console.error('Weekly changes failed:', err);
+      el.innerHTML = '';
+      return;
+    }
+    if (weekId !== this.selectedSnapshotId || !el.isConnected) return;   // moved on while loading
+
+    const changes = Screener.diffWeeks(before, this.latest);
+    const since = this.formatDate(new Date(previous.createdAt));
+    const column = (title, list) => {
+      const items = list.map(c => this.renderChange(c));
+      const SHOWN = 6;
+      return `
+        <div>
+          <h3>${title} <span class="muted">${list.length}</span></h3>
+          ${items.length ? `<ul>${items.slice(0, SHOWN).join('')}</ul>` : '<p class="muted">None</p>'}
+          ${items.length > SHOWN ? `<details><summary>${items.length - SHOWN} more</summary><ul>${items.slice(SHOWN).join('')}</ul></details>` : ''}
+        </div>`;
+    };
+    el.innerHTML = `
+      <section class="screener-changes" aria-labelledby="screener-changes-title">
+        <h2 id="screener-changes-title">What changed since ${since}</h2>
+        ${changes.length ? `<div class="screener-changes__columns">
+          ${column('Now qualify', changes.filter(c => c.joined))}
+          ${column('No longer qualify', changes.filter(c => !c.joined))}
+        </div>` : '<p class="muted">The same stocks qualify as before.</p>'}
+      </section>`;
+  }
+
+  renderChange(c) {
+    let why = c.joined ? 'Was more than one rule away' : 'Now more than one rule away';
+    if (c.rule) {
+      const format = Screener.METRICS[c.rule.metric].format;
+      const show = v => (v == null ? 'no data' : this.fmtMetric(v, format));
+      why = `${this.escape(c.rule.description)}: ${show(c.from)} → ${show(c.to)}`;
+    }
+    return `
+      <li>
+        <span class="screener-changes__stock">${ScreenerStocks.link(c.ticker)} ${this.escape(c.name || '')}</span>
+        <span class="screener-changes__strategy">${this.escape(Screener.STRATEGY_INFO[c.strategyKey].name)}</span>
+        <span class="screener-changes__why">${why}</span>
+      </li>`;
   }
 
   renderToolbar() {
@@ -532,7 +635,7 @@ class Screener {
 
       return `
         <tr>
-          <td class="screener-table__ticker">${this.escape(p.ticker)}</td>
+          <td class="screener-table__ticker">${ScreenerStocks.link(p.ticker)}</td>
           <td class="screener-table__name">${this.escape(p.name || '')}</td>
           <td class="screener-table__sector">${this.escape(p.sector || '—')}</td>
           <td class="screener-table__badge"><span class="screener-badge${full ? ' screener-badge--full' : ''}">${p.criteriaMet ?? '—'}/${p.criteriaTotal ?? '—'}</span></td>
@@ -598,6 +701,7 @@ class Screener {
       case 'currency-b': {
         const abs = Math.abs(v);
         const sign = v < 0 ? '-' : '';
+        if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
         if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
         if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
         return `${sign}$${abs.toLocaleString()}`;

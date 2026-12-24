@@ -1279,6 +1279,42 @@ class API {
       .order('date', { ascending: true }));
   }
 
+  // The latest week's numbers for every S&P 500 stock.
+  async getScreenerStocks() {
+    if (!this.isSupabaseEnabled()) return [];
+    const supabase = this.getSupabase();
+    const rows = await this.fetchAllRows('screener stocks', () => supabase
+      .from('screener_stocks')
+      .select('ticker, snapshot_id, name, sector, industry, metrics')
+      .order('ticker', { ascending: true }));
+    return rows.map(({ metrics, ...row }) => this.screenerRow({ ...metrics, ...row }));
+  }
+
+  // [[date, close], ...] for one stock, one entry per week, oldest first.
+  async getScreenerStockPrices(ticker) {
+    if (!this.isSupabaseEnabled()) return [];
+    const supabase = this.getSupabase();
+    const rows = await this.fetchAllRows('stock prices', () => supabase
+      .from('screener_stocks')
+      .select('weekly_prices')
+      .eq('ticker', ticker));
+    return rows[0]?.weekly_prices || [];
+  }
+
+  // Every week and strategy in which one stock passed all the rules.
+  async getScreenerStockHistory(ticker) {
+    if (!this.isSupabaseEnabled()) return [];
+    const supabase = this.getSupabase();
+    const rows = await this.fetchAllRows('stock history', () => supabase
+      .from('screener_picks')
+      .select('snapshot_id, strategy_key')
+      .eq('ticker', ticker)
+      .eq('qualifies', true)
+      .order('snapshot_id', { ascending: true })
+      .order('strategy_key', { ascending: true }));
+    return this.toCamelCase(rows);
+  }
+
   // Supabase returns at most 1000 rows per request, so page until done.
   async fetchAllRows(label, buildQuery) {
     const PAGE = 1000;
