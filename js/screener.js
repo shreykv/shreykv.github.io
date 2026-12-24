@@ -1,10 +1,9 @@
 // =============================================================================
 // Screener Mini-Site — strategy picks rendered as per-strategy tables.
 // =============================================================================
-// Each strategy gets its own full-width section with: header + summary,
-// expandable criteria thresholds, and a rich table whose COLUMNS are driven
-// by that strategy's criteria definitions (so Value Investing shows P/E + P/B
-// + ROE + ..., Lower Risk shows growth windows + PEG, etc.).
+// Each strategy is a collapsible section: its rules, then a table whose columns
+// are that strategy's metrics. Stocks that pass every rule qualify; stocks that
+// miss one are listed below them as near misses.
 // Reads via api.js (anon key, read-only RLS). Performance chart is rendered
 // by the separate screener-performance.js module.
 // =============================================================================
@@ -16,6 +15,7 @@ class Screener {
     this.snapshots = [];
     this.selectedSnapshotId = null;
     this.tickerFilter = '';
+    this.openStrategies = new Set();
   }
 
   async init() {
@@ -43,6 +43,13 @@ class Screener {
         this.reloadTables();
       }
     });
+    // 'toggle' doesn't bubble, so listen in the capture phase.
+    container.addEventListener('toggle', e => {
+      const key = e.target.dataset && e.target.dataset.strategy;
+      if (!key || this.tickerFilter.trim()) return;
+      if (e.target.open) this.openStrategies.add(key);
+      else this.openStrategies.delete(key);
+    }, true);
     container.addEventListener('input', e => {
       if (e.target.id === 'screener-ticker-filter') {
         this.tickerFilter = e.target.value || '';
@@ -53,7 +60,11 @@ class Screener {
 
   async loadSnapshots() {
     try {
-      this.snapshots = await api.getScreenerSnapshots(104);
+      // The engine records why a week can't be trusted. Those weeks have no picks.
+      const all = await api.getScreenerSnapshots(104);
+      const isGood = s => !(s.metadata?.problems || []).length;
+      this.snapshots = this.latestPerDay(all.filter(isGood));
+      this.heldBack = all.length && !isGood(all[0]) ? all[0] : null;
       if (!this.selectedSnapshotId && this.snapshots.length) {
         this.selectedSnapshotId = this.snapshots[0].id;
       }
@@ -61,6 +72,17 @@ class Screener {
       console.error('Screener snapshots failed:', err);
       this.snapshots = [];
     }
+  }
+
+  // Some days were run more than once. Snapshots arrive newest first: keep that one.
+  latestPerDay(snapshots) {
+    const seen = new Set();
+    return snapshots.filter(s => {
+      const day = this.formatDate(new Date(s.createdAt));
+      if (seen.has(day)) return false;
+      seen.add(day);
+      return true;
+    });
   }
 
   async loadPicks() {
@@ -108,71 +130,164 @@ class Screener {
   }
 
   // ==========================================================================
-  // Strategy metadata — must stay in sync with strategies.py.
-  // `criteria[].field` is the camelCase column name api.js produces.
-  // `format`: 'pct' → x*100 + %; 'pct-points' → already a percentage (yfinance
-  // reports dividend yield as 4.77, not 0.0477); 'ratio' → 2 decimals;
-  // 'currency-b' → $X.XXB/M.
+  // Strategy rules. Keep in sync with strategies.py in the engine, which decides
+  // who is listed; these copies colour each cell pass or miss.
+  // op: '>' above ideal; 'between' lo < v < hi; 'from' lo <= v < hi.
+  // `metric` is the camelCase column name api.js produces.
   // ==========================================================================
 
+  // format: 'pct' = x*100 + %; 'pct-points' = already a percentage (Yahoo reports
+  // a 2% dividend yield as 2.0); 'ratio' = 2 decimals; 'currency-b' = $X.XXB/M.
+  static METRICS = {
+    revenueGrowth5y: { label: 'Rev growth 5Y', format: 'pct' },
+    revenueGrowth3y: { label: 'Rev growth 3Y', format: 'pct' },
+    revenueGrowth1y: { label: 'Rev growth 1Y', format: 'pct' },
+    earningsGrowth1y: { label: 'EPS growth 1Y', format: 'pct' },
+    earningsGrowth5y: { label: 'Earnings growth 5Y', format: 'pct' },
+    roe: { label: 'ROE', format: 'pct' },
+    debtToEquity: { label: 'D/E', format: 'ratio' },
+    freeCashFlow: { label: 'Free cash flow', format: 'currency-b' },
+    pegRatio: { label: 'PEG', format: 'ratio' },
+    peRatio: { label: 'P/E', format: 'ratio' },
+    priceToBook: { label: 'P/B', format: 'ratio' },
+    priceToSales: { label: 'P/S', format: 'ratio' },
+    dividendYield: { label: 'Div yield', format: 'pct-points' },
+  };
+
   static STRATEGY_INFO = {
-    buffett: {
-      name: 'Value Investing',
-      subtitle: 'Underpriced companies with solid fundamentals',
-      color: 'rgba(255,255,255,.85)',
-      summary:
-        'Seeks stocks that appear underpriced by the market. Solid fundamentals — ' +
-        'low P/E, strong returns on equity, a healthy balance sheet, and a positive ' +
-        'dividend — bought at a discount and held for the long term.',
-      criteria: [
-        { field: 'peRatio',         label: 'P/E',            description: 'P/E ratio 0–25',            format: 'ratio'      },
-        { field: 'priceToBook',     label: 'P/B',            description: 'P/B ratio 0–5',             format: 'ratio'      },
-        { field: 'roe',             label: 'ROE',            description: 'ROE > 20%',                 format: 'pct'        },
-        { field: 'debtToEquity',    label: 'D/E',            description: 'Debt-to-equity 0–0.5',      format: 'ratio'      },
-        { field: 'freeCashFlow',    label: 'FCF (TTM)',      description: 'Free cash flow > 0',        format: 'currency-b' },
-        { field: 'dividendYield',   label: 'Div Yield',      description: 'Dividend yield > 0',        format: 'pct-points' },
-        { field: 'revenueGrowth5y', label: 'Rev Growth 5Y',  description: 'Revenue growth (5Y) > 20%', format: 'pct'        },
-      ],
-    },
     lower_risk: {
       name: 'Lower Risk',
-      subtitle: 'Consistent growers with strong balance sheets',
-      color: '#6EE7FF',
-      summary:
-        'Established companies with strong financial fundamentals trading at a low ' +
-        'price relative to expected growth. Excludes Financial Services, Basic ' +
-        'Materials, Energy, Utilities, and Real Estate.',
+      subtitle: 'Steady growers with strong balance sheets at a low price',
+      summary: 'Growing, profitable companies with modest debt, priced low for the growth on offer.',
+      excludesSectors: true,
       criteria: [
-        { field: 'revenueGrowth5y',  label: 'Rev Growth 5Y', description: 'Revenue growth (5Y) > 50%',  format: 'pct'        },
-        { field: 'revenueGrowth1y',  label: 'Rev Growth 1Y', description: 'Revenue growth (1Y TTM) > 5%', format: 'pct'      },
-        { field: 'earningsGrowth1y', label: 'EPS Growth 1Y', description: 'Earnings growth (1Y TTM) > 5%', format: 'pct'     },
-        { field: 'roe',              label: 'ROE',           description: 'ROE > 15%',                  format: 'pct'        },
-        { field: 'debtToEquity',     label: 'D/E',           description: 'Debt-to-equity 0–1.0',       format: 'ratio'      },
-        { field: 'freeCashFlow',     label: 'FCF (TTM)',     description: 'Free cash flow > 0',         format: 'currency-b' },
-        { field: 'pegRatio',         label: 'PEG',           description: 'PEG (5Y) 0–1.0',             format: 'ratio'      },
+        { metric: 'revenueGrowth5y', op: '>', ideal: 0.5, description: 'Revenue growth (5Y) above 50%' },
+        { metric: 'revenueGrowth1y', op: '>', ideal: 0.05, description: 'Revenue growth (1Y) above 5%' },
+        { metric: 'earningsGrowth1y', op: '>', ideal: 0.05, description: 'Earnings growth (1Y) above 5%' },
+        { metric: 'roe', op: '>', ideal: 0.15, description: 'ROE above 15%' },
+        { metric: 'debtToEquity', op: 'from', ideal: [0, 1], description: 'Debt/equity below 1.0' },
+        { metric: 'freeCashFlow', op: '>', ideal: 0, description: 'Positive free cash flow' },
+        { metric: 'pegRatio', op: 'between', ideal: [0, 1], description: 'PEG between 0 and 1.0' },
       ],
     },
     balanced_risk: {
       name: 'Balanced Risk',
       subtitle: 'Quality growth at a fair-to-low price',
-      color: '#A78BFA',
-      summary:
-        'GARP-style — growth at a reasonable price. Consistent growers trading at ' +
-        'fair valuations relative to expected growth. Excludes Financial Services, ' +
-        'Basic Materials, Energy, Utilities, and Real Estate.',
+      summary: 'The same quality bar as Lower Risk, with more room on price.',
+      excludesSectors: true,
       criteria: [
-        { field: 'revenueGrowth5y',  label: 'Rev Growth 5Y', description: 'Revenue growth (5Y) > 50%',  format: 'pct'        },
-        { field: 'revenueGrowth1y',  label: 'Rev Growth 1Y', description: 'Revenue growth (1Y TTM) > 5%', format: 'pct'      },
-        { field: 'earningsGrowth5y', label: 'EPS Growth 5Y', description: 'Earnings growth (5Y) > 10%', format: 'pct'        },
-        { field: 'roe',              label: 'ROE',           description: 'ROE > 15%',                  format: 'pct'        },
-        { field: 'debtToEquity',     label: 'D/E',           description: 'Debt-to-equity 0–1.0',       format: 'ratio'      },
-        { field: 'freeCashFlow',     label: 'FCF (TTM)',     description: 'Free cash flow > 0',         format: 'currency-b' },
-        { field: 'pegRatio',         label: 'PEG',           description: 'PEG (5Y) 0–2.0',             format: 'ratio'      },
+        { metric: 'revenueGrowth5y', op: '>', ideal: 0.5, description: 'Revenue growth (5Y) above 50%' },
+        { metric: 'revenueGrowth1y', op: '>', ideal: 0.05, description: 'Revenue growth (1Y) above 5%' },
+        { metric: 'earningsGrowth5y', op: '>', ideal: 0.1, description: 'Earnings growth (5Y) above 10%' },
+        { metric: 'roe', op: '>', ideal: 0.15, description: 'ROE above 15%' },
+        { metric: 'debtToEquity', op: 'from', ideal: [0, 1], description: 'Debt/equity below 1.0' },
+        { metric: 'freeCashFlow', op: '>', ideal: 0, description: 'Positive free cash flow' },
+        { metric: 'pegRatio', op: 'between', ideal: [0, 2], description: 'PEG between 0 and 2.0' },
+      ],
+    },
+    high_growth: {
+      name: 'High Growth',
+      subtitle: 'Very fast growers at a fair price',
+      summary: 'Revenue has at least doubled and is still climbing quickly. Debt is allowed, so risk is higher.',
+      excludesSectors: true,
+      criteria: [
+        { metric: 'revenueGrowth5y', op: '>', ideal: 1, description: 'Revenue growth (5Y) above 100%' },
+        { metric: 'revenueGrowth1y', op: '>', ideal: 0.2, description: 'Revenue growth (1Y) above 20%' },
+        { metric: 'debtToEquity', op: 'from', ideal: [0, 5], description: 'Debt/equity below 5.0' },
+        { metric: 'pegRatio', op: 'between', ideal: [0, 2], description: 'PEG between 0 and 2.0' },
+      ],
+    },
+    buffett: {
+      name: 'Value Investing',
+      subtitle: 'Good businesses at a reasonable price',
+      summary: 'Profitable, lightly indebted dividend payers that aren\'t expensive on earnings or book value.',
+      criteria: [
+        { metric: 'peRatio', op: 'between', ideal: [0, 25], description: 'P/E between 0 and 25' },
+        { metric: 'priceToBook', op: 'between', ideal: [0, 5], description: 'P/B between 0 and 5' },
+        { metric: 'roe', op: '>', ideal: 0.2, description: 'ROE above 20%' },
+        { metric: 'debtToEquity', op: 'from', ideal: [0, 0.5], description: 'Debt/equity below 0.5' },
+        { metric: 'freeCashFlow', op: '>', ideal: 0, description: 'Positive free cash flow' },
+        { metric: 'dividendYield', op: '>', ideal: 0, description: 'Pays a dividend' },
+        { metric: 'revenueGrowth5y', op: '>', ideal: 0.2, description: 'Revenue growth (5Y) above 20%' },
+      ],
+    },
+    defensive: {
+      name: 'Defensive Value',
+      subtitle: 'Cheap, low-debt dividend payers',
+      summary: 'A margin-of-safety screen in the Graham tradition. Few large companies pass.',
+      criteria: [
+        { metric: 'peRatio', op: 'between', ideal: [0, 10], description: 'P/E between 0 and 10' },
+        { metric: 'priceToBook', op: 'between', ideal: [0, 1], description: 'P/B between 0 and 1' },
+        { metric: 'debtToEquity', op: 'from', ideal: [0, 0.5], description: 'Debt/equity below 0.5' },
+        { metric: 'dividendYield', op: '>', ideal: 2, description: 'Dividend yield above 2%' },
+      ],
+    },
+    garp: {
+      name: 'Growth at a Reasonable Price',
+      subtitle: 'Growth without the premium',
+      summary: 'Growing earnings and revenue, with a P/E that is neither distressed nor stretched.',
+      criteria: [
+        { metric: 'revenueGrowth3y', op: '>', ideal: 0.2, description: 'Revenue growth (3Y) above 20%' },
+        { metric: 'earningsGrowth1y', op: '>', ideal: 0.1, description: 'Earnings growth (1Y) above 10%' },
+        { metric: 'pegRatio', op: 'between', ideal: [0, 1], description: 'PEG between 0 and 1.0' },
+        { metric: 'peRatio', op: 'between', ideal: [10, 30], description: 'P/E between 10 and 30' },
+      ],
+    },
+    growth: {
+      name: 'Growth Investing',
+      subtitle: 'Sustained growth with high returns on equity',
+      summary: 'Growth across one, three and five years. Price isn\'t tested, so these can be expensive.',
+      criteria: [
+        { metric: 'earningsGrowth1y', op: '>', ideal: 0.15, description: 'Earnings growth (1Y) above 15%' },
+        { metric: 'revenueGrowth1y', op: '>', ideal: 0.1, description: 'Revenue growth (1Y) above 10%' },
+        { metric: 'revenueGrowth3y', op: '>', ideal: 0.4, description: 'Revenue growth (3Y) above 40%' },
+        { metric: 'revenueGrowth5y', op: '>', ideal: 0.75, description: 'Revenue growth (5Y) above 75%' },
+        { metric: 'roe', op: '>', ideal: 0.2, description: 'ROE above 20%' },
+      ],
+    },
+    contrarian: {
+      name: 'Contrarian',
+      subtitle: 'Out-of-favour companies that still earn well',
+      summary: 'Low expectations in the price, but solid returns on equity and a dividend while you wait.',
+      criteria: [
+        { metric: 'peRatio', op: 'between', ideal: [0, 12], description: 'P/E between 0 and 12' },
+        { metric: 'dividendYield', op: '>', ideal: 3, description: 'Dividend yield above 3%' },
+        { metric: 'roe', op: '>', ideal: 0.15, description: 'ROE above 15%' },
+      ],
+    },
+    low_ps: {
+      name: 'Low Price-to-Sales',
+      subtitle: 'Growing revenue the market prices cheaply',
+      summary: 'Looks at sales instead of earnings, which can surface companies with temporarily thin margins.',
+      criteria: [
+        { metric: 'priceToSales', op: 'between', ideal: [0, 1], description: 'P/S between 0 and 1' },
+        { metric: 'revenueGrowth1y', op: '>', ideal: 0.05, description: 'Revenue growth (1Y) above 5%' },
+        { metric: 'revenueGrowth3y', op: '>', ideal: 0.25, description: 'Revenue growth (3Y) above 25%' },
+      ],
+    },
+    deep_value: {
+      name: 'Deep Value',
+      subtitle: 'Priced below book value, with cash coming in',
+      summary: 'Trades for less than its net assets while generating cash and carrying little debt.',
+      criteria: [
+        { metric: 'priceToBook', op: 'between', ideal: [0, 1], description: 'P/B between 0 and 1' },
+        { metric: 'freeCashFlow', op: '>', ideal: 0, description: 'Positive free cash flow' },
+        { metric: 'debtToEquity', op: 'from', ideal: [0, 0.5], description: 'Debt/equity below 0.5' },
       ],
     },
   };
 
-  static STRATEGY_ORDER = ['buffett', 'lower_risk', 'balanced_risk'];
+  static STALE_AFTER_DAYS = 10;
+
+  static STRATEGY_ORDER = Object.keys(Screener.STRATEGY_INFO);
+
+  static passes(rule, value) {
+    if (value == null || !Number.isFinite(Number(value))) return false;
+    const v = Number(value);
+    if (rule.op === '>') return v > rule.ideal;
+    const [lo, hi] = rule.ideal;
+    return (rule.op === 'from' ? v >= lo : v > lo) && v < hi;
+  }
 
   // ==========================================================================
   // Rendering
@@ -184,8 +299,9 @@ class Screener {
         <header class="screener-header">
           <h1>Strategy Screener</h1>
           <p class="muted">
-            S&amp;P 500 stocks ranked weekly against three legendary investor strategies.
+            S&amp;P 500 stocks checked every week against ten rule-based strategies. A starting point for research, not a buy list.
           </p>
+          <div id="screener-notice" role="status"></div>
           <div class="screener-toolbar" id="screener-toolbar"></div>
           <div class="screener-meta" id="screener-meta" role="status">
             <span class="muted">Loading latest picks…</span>
@@ -199,8 +315,7 @@ class Screener {
         <h2 class="section-title" style="margin-top:36px">Performance vs S&amp;P 500</h2>
         <div id="screener-performance">
           <div class="screener-placeholder">
-            Tracking begins on the first weekly snapshot. Performance chart will appear
-            here once 2+ weekly snapshots have accumulated.
+            Loading performance…
           </div>
         </div>
 
@@ -208,11 +323,11 @@ class Screener {
         <div class="screener-methodology">
           <p class="muted">
             Fundamentals are pulled weekly from Yahoo Finance via the open-source
-            <code>yfinance</code> library. Every S&amp;P 500 stock is evaluated against
-            each strategy's criteria. A stock is listed if it clears every criterion's
-            <strong>minimum</strong>; its <strong>X/N badge</strong> counts how many it
-            also clears at the stricter <strong>ideal</strong> threshold. Up to 20 picks
-            per strategy are shown.
+            <code>yfinance</code> library, and every S&amp;P 500 stock is checked against
+            each strategy's rules. A stock <strong>qualifies</strong> when it passes every
+            rule. Stocks that miss exactly one are listed as <strong>near misses</strong>,
+            with the missed rule marked. Missing data counts as a miss. If too much of a
+            week's data is missing, that week is held back instead of published.
           </p>
           <p class="muted">
             The screener engine runs locally on my laptop; snapshots are written to
@@ -224,17 +339,32 @@ class Screener {
 
         <p class="screener-disclaimer">
           For educational and personal interest only. Not financial advice. Data may be
-          delayed, incomplete, or contain errors. Multi-year (5Y) growth figures are
-          approximated from the ~4 years of annual statements available via yfinance, so
-          they may understate or overstate true 5-year growth. Strategy thresholds are
-          interpretations of public descriptions and may not match how the named investors
-          actually invest.
+          delayed, incomplete, or contain errors. 5Y growth uses the longest history Yahoo
+          provides, usually three to four years, so it tends to understate true five-year
+          growth.
         </p>
       </section>
     `;
   }
 
+  // Says so when the newest results aren't this week's.
+  renderNotice() {
+    const el = document.getElementById('screener-notice');
+    const latest = this.snapshots[0];
+    if (!el || !latest) return;
+    const days = Math.floor((Date.now() - new Date(latest.createdAt)) / 86400000);
+    const shown = this.formatDate(new Date(latest.createdAt));
+    let text = '';
+    if (this.heldBack) {
+      text = `The ${this.formatDate(new Date(this.heldBack.createdAt))} update was held back because its source data looked incomplete. The latest reliable results are from ${shown}.`;
+    } else if (days > Screener.STALE_AFTER_DAYS) {
+      text = `The weekly update is late. These results are ${days} days old.`;
+    }
+    el.innerHTML = text ? `<p class="screener-notice">${this.escape(text)}</p>` : '';
+  }
+
   renderToolbar() {
+    this.renderNotice();
     const toolbar = document.getElementById('screener-toolbar');
     if (!toolbar) return;
 
@@ -301,11 +431,10 @@ class Screener {
     if (allPicks.length === 0) {
       container.innerHTML = `
         <div class="screener-empty">
-          No snapshot available yet — the first weekly refresh hasn't run.
-          Check back after the next Sunday update.
+          ${this.snapshots.length ? 'No results were saved for this week. Pick another week above.' : 'No weekly results yet.'}
         </div>
       `;
-      metaEl.innerHTML = '<span class="muted">No data yet</span>';
+      metaEl.innerHTML = '<span class="muted">No results for this week</span>';
       return;
     }
 
@@ -351,88 +480,76 @@ class Screener {
       .join('');
   }
 
-  renderStrategySection(key, picks, unfilteredCount = null) {
+  renderStrategySection(key, picks, unfilteredCount) {
     const info = Screener.STRATEGY_INFO[key];
-    if (!info) return '';
+    const filtering = Boolean(this.tickerFilter.trim());
+    const qualifying = picks.filter(p => p.criteriaMet === p.criteriaTotal).length;
+    const nearMisses = picks.length - qualifying;
 
-    const baselinesHtml = info.criteria
-      .map(c => `<li>${this.escape(c.description)}</li>`)
-      .join('');
-
-    const totalForStrategy = unfilteredCount == null ? picks.length : unfilteredCount;
     let body;
-    if (picks.length) {
-      body = this.renderPicksTable(info, picks);
-    } else if (totalForStrategy > 0 && this.tickerFilter.trim()) {
-      body = `<p class="screener-strategy__empty">No matches for this filter.</p>`;
-    } else {
-      body = `<p class="screener-strategy__empty">No stocks currently pass the minimum criteria.</p>`;
-    }
+    if (picks.length) body = this.renderPicksTable(info, picks);
+    else if (unfilteredCount) body = '<p class="screener-strategy__empty">No matches for this filter.</p>';
+    else body = '<p class="screener-strategy__empty">No stock came within one rule of qualifying this week.</p>';
 
-    const countLine = picks.length
-      ? `<div class="screener-strategy__count">${picks.length} stock${picks.length === 1 ? '' : 's'}${
-          this.tickerFilter.trim() && totalForStrategy !== picks.length
-            ? ` of ${totalForStrategy} matching filter`
-            : ' meeting minimum criteria'
-        }</div>`
-      : '';
+    const open = filtering ? picks.length > 0 : this.openStrategies.has(key);
+    const rules = info.criteria.map(c => `<li>${this.escape(c.description)}</li>`).join('');
 
     return `
-      <section class="screener-strategy" style="--st-color: ${info.color}">
-        <header class="screener-strategy__header">
-          <h2 class="screener-strategy__name">${this.escape(info.name)}</h2>
-          <p class="screener-strategy__subtitle muted">${this.escape(info.subtitle)}</p>
+      <details class="screener-strategy" data-strategy="${key}"${open ? ' open' : ''}>
+        <summary class="screener-strategy__header">
+          <span class="screener-strategy__title">
+            <span class="screener-strategy__name" role="heading" aria-level="2">${this.escape(info.name)}</span>
+            <span class="screener-strategy__subtitle">${this.escape(info.subtitle)}</span>
+          </span>
+          <span class="screener-strategy__counts">
+            <span><strong>${qualifying}</strong> ${qualifying === 1 ? 'qualifies' : 'qualify'}</span>
+            <span class="muted">${nearMisses} near ${nearMisses === 1 ? 'miss' : 'misses'}</span>
+          </span>
+        </summary>
+        <div class="screener-strategy__about">
           <p class="screener-strategy__summary">${this.escape(info.summary)}</p>
-          <details class="screener-strategy__criteria">
-            <summary>View criteria thresholds</summary>
-            <ul>${baselinesHtml}</ul>
-          </details>
-          ${countLine}
-        </header>
+          <ul class="screener-strategy__rules">${rules}</ul>
+          ${info.excludesSectors ? '<p class="screener-strategy__summary">Leaves out Financial Services, Basic Materials, Energy, Utilities and Real Estate.</p>' : ''}
+        </div>
         ${body}
-      </section>
+      </details>
     `;
   }
 
   renderPicksTable(info, picks) {
     const metricHeaders = info.criteria
-      .map(c => `<th class="screener-table__metric">${this.escape(c.label)}</th>`)
+      .map(c => `<th class="screener-table__metric" title="${this.escape(c.description)}">${this.escape(Screener.METRICS[c.metric].label)}</th>`)
       .join('');
 
-    const rowsHtml = picks.map((p, i) => {
-      const met = p.criteriaMet, total = p.criteriaTotal;
-      const hasBadge = (met != null && total != null);
-      const badgeFull = hasBadge && met === total;
-      const badgeClass = `screener-badge${badgeFull ? ' screener-badge--full' : ''}`;
-      const badgeText = hasBadge ? `${met}/${total}` : '—';
-
+    const rowsHtml = picks.map(p => {
+      const full = p.criteriaMet === p.criteriaTotal;
       const metricCells = info.criteria.map(c => {
-        const v = p[c.field];
-        return `<td class="screener-table__metric">${this.fmtMetric(v, c.format)}</td>`;
+        const value = this.fmtMetric(p[c.metric], Screener.METRICS[c.metric].format);
+        return Screener.passes(c, p[c.metric])
+          ? `<td class="screener-table__metric is-pass">${value}</td>`
+          : `<td class="screener-table__metric is-miss" title="Misses: ${this.escape(c.description)}"><span class="screener-miss" aria-label="Missed rule:">×</span>${value}</td>`;
       }).join('');
 
       return `
         <tr>
-          <td class="screener-table__rank">${p.rank ?? (i + 1)}</td>
           <td class="screener-table__ticker">${this.escape(p.ticker)}</td>
           <td class="screener-table__name">${this.escape(p.name || '')}</td>
           <td class="screener-table__sector">${this.escape(p.sector || '—')}</td>
-          <td class="screener-table__badge"><span class="${badgeClass}">${badgeText}</span></td>
+          <td class="screener-table__badge"><span class="screener-badge${full ? ' screener-badge--full' : ''}">${p.criteriaMet ?? '—'}/${p.criteriaTotal ?? '—'}</span></td>
           ${metricCells}
         </tr>
       `;
     }).join('');
 
     return `
-      <div class="screener-table-wrap">
+      <div class="screener-table-wrap" tabindex="0" role="region" aria-label="${this.escape(info.name)} stocks">
         <table class="screener-table">
           <thead>
             <tr>
-              <th class="screener-table__rank">#</th>
               <th class="screener-table__ticker">Ticker</th>
               <th class="screener-table__name">Name</th>
               <th class="screener-table__sector">Sector</th>
-              <th class="screener-table__badge">Criteria</th>
+              <th class="screener-table__badge">Rules met</th>
               ${metricHeaders}
             </tr>
           </thead>
@@ -451,11 +568,10 @@ class Screener {
     if (!el || !window.ScreenerPerformance) return;
     await window.ScreenerPerformance.init(el, {
       getSnapshots: ()      => api.getScreenerSnapshots(500),
-      getPicks:     ()      => api.getAllScreenerPicks(),
-      getPrices:    (since) => api.getAllScreenerPrices(since),
+      getPicks:     ()      => api.getQualifyingScreenerPicks(),
+      getPrices:    (dates) => api.getScreenerPricesOn(dates),
     }, {
-      strategyMeta:  Screener.STRATEGY_INFO,
-      strategyOrder: Screener.STRATEGY_ORDER,
+      strategies: Screener.STRATEGY_ORDER.map(key => ({ key, name: Screener.STRATEGY_INFO[key].name })),
     });
   }
 

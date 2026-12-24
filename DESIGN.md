@@ -153,7 +153,7 @@ A cold, low-light palette: a navy-black ground, white at varying opacities for e
 - **Readout Cyan:** the signal colour. On the portfolio it is the solid fill of the primary button, the colour of text links (the contact email address, project links), the focus ring, the input focus border, the logo monogram and its outline, and the text-selection tint. The lighter **hover** step brightens the primary button. On dark it reads like an oscilloscope trace, so reserve it for things the visitor can act on or should notice first.
 
 ### Secondary
-- **Ultraviolet:** data only. The screener's three strategies are told apart by a data palette of near-white (Value Investing), Readout Cyan (Lower Risk) and Ultraviolet (Balanced Risk), shown as chart lines and as small square keys beside each strategy name. Never use it for chrome, buttons or decoration.
+- **Ultraviolet:** data only. The screener chart compares at most three strategies at once, told apart by a data palette of Readout Cyan (Lower Risk), Ultraviolet (Balanced Risk) and near-white (Value Investing). Any other strategy is charted alone, in Readout Cyan, against a dashed grey S&P 500 line. Never use it for chrome, buttons or decoration.
 
 ### Neutral
 - **Cabinet Navy:** the page ground, flat on the portfolio. The sticky nav uses it at 86% opacity (55% in the hub).

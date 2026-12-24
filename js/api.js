@@ -1205,30 +1205,15 @@ class API {
   }
 
   async getScreenerPicksBySnapshotId(snapshotId) {
-    if (!snapshotId) return [];
-    if (this.isSupabaseEnabled()) {
-      const supabase = this.getSupabase();
-      const { data, error } = await supabase
-        .from('screener_picks')
-        .select('*')
-        .eq('snapshot_id', snapshotId)
-        .order('strategy_key', { ascending: true })
-        .order('rank', { ascending: true });
-
-      if (error) {
-        console.error('Error fetching screener picks by snapshot:', error);
-        throw new Error('picks');
-      }
-      return (data || []).map(row => {
-        const mapped = this.screenerRow(row);
-        // Match latest-view field used by renderStrategies meta
-        if (!mapped.snapshotCreatedAt && mapped.createdAt) {
-          mapped.snapshotCreatedAt = mapped.createdAt;
-        }
-        return mapped;
-      });
-    }
-    return [];
+    if (!snapshotId || !this.isSupabaseEnabled()) return [];
+    const supabase = this.getSupabase();
+    const rows = await this.fetchAllRows('screener picks', () => supabase
+      .from('screener_picks')
+      .select('*')
+      .eq('snapshot_id', snapshotId)
+      .order('strategy_key', { ascending: true })
+      .order('rank', { ascending: true }));
+    return rows.map(row => this.screenerRow(row));
   }
 
   async getScreenerPriceHistory(ticker, daysBack = 90) {
@@ -1254,49 +1239,59 @@ class API {
     return [];
   }
 
-  async getAllScreenerPicks() {
-    // All picks across ALL snapshots (not just the latest-picks view).
+  async getQualifyingScreenerPicks() {
+    // Every stock that fully qualified, across all snapshots. Near misses are
+    // listed on the page but never held in the performance index.
     if (!this.isSupabaseEnabled()) return [];
     const supabase = this.getSupabase();
-    const PAGE = 1000;
-    const rows = [];
-    for (let from = 0; ; from += PAGE) {
-      const { data, error } = await supabase
-        .from('screener_picks')
-        .select('snapshot_id, strategy_key, ticker, rank, score, name')
-        .order('snapshot_id', { ascending: true })
-        .order('strategy_key', { ascending: true })
-        .order('rank', { ascending: true })
-        .range(from, from + PAGE - 1);
-      if (error) { console.error('Error fetching all screener picks:', error); throw new Error('picks'); }
-      rows.push(...(data || []));
-      if (!data || data.length < PAGE) break;
-    }
+    const rows = await this.fetchAllRows('screener picks', () => supabase
+      .from('screener_picks')
+      .select('snapshot_id, strategy_key, ticker')
+      .eq('qualifies', true)
+      .order('snapshot_id', { ascending: true })
+      .order('strategy_key', { ascending: true })
+      .order('ticker', { ascending: true }));
     return this.toCamelCase(rows);
   }
 
-  async getAllScreenerPrices(sinceDate = null) {
-    // Daily closes for all tickers (picks + SPY). The prices table only ever
-    // holds picked tickers + SPY, so "all" is already scoped to what the chart
-    // needs. Optional sinceDate trims rows before the first snapshot.
-    if (!this.isSupabaseEnabled()) return [];
+  async getScreenerPricesOn(snapshotDates) {
+    // Closes on the last trading day at or before each snapshot date. That's
+    // all the chart needs, and far fewer rows than the full daily history.
+    if (!this.isSupabaseEnabled() || !snapshotDates.length) return [];
     const supabase = this.getSupabase();
+    const spy = await this.fetchAllRows('benchmark dates', () => supabase
+      .from('screener_prices')
+      .select('date')
+      .eq('ticker', 'SPY')
+      .order('date', { ascending: true }));
+    const tradingDays = spy.map(r => r.date);
+    const needed = new Set();
+    for (const date of snapshotDates) {
+      const day = tradingDays.filter(d => d <= date).pop();
+      if (day) needed.add(day);
+    }
+    if (!needed.size) return [];
+    return this.fetchAllRows('screener prices', () => supabase
+      .from('screener_prices')
+      .select('ticker, date, close')
+      .in('date', [...needed])
+      .order('ticker', { ascending: true })
+      .order('date', { ascending: true }));
+  }
+
+  // Supabase returns at most 1000 rows per request, so page until done.
+  async fetchAllRows(label, buildQuery) {
     const PAGE = 1000;
     const rows = [];
     for (let from = 0; ; from += PAGE) {
-      let q = supabase
-        .from('screener_prices')
-        .select('ticker, date, close')
-        .order('ticker', { ascending: true })
-        .order('date', { ascending: true })
-        .range(from, from + PAGE - 1);
-      if (sinceDate) q = q.gte('date', sinceDate);
-      const { data, error } = await q;
-      if (error) { console.error('Error fetching all screener prices:', error); throw new Error('prices'); }
+      const { data, error } = await buildQuery().range(from, from + PAGE - 1);
+      if (error) {
+        console.error(`Error fetching ${label}:`, error);
+        throw new Error(label);
+      }
       rows.push(...(data || []));
-      if (!data || data.length < PAGE) break;
+      if (!data || data.length < PAGE) return rows;
     }
-    return rows; // single-word columns; camelCase not needed
   }
 }
 
