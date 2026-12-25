@@ -377,9 +377,9 @@ class Screener {
             week's data is missing, that week is held back instead of published.
           </p>
           <p class="muted">
-            The screener engine runs locally on my laptop; snapshots are written to
-            Supabase Postgres, and this page reads them via the Supabase REST API.
-            Auto-refreshes weekly. Source code:
+            The screener engine is a Python program that GitHub Actions runs every week,
+            before Monday's market open. It saves the results to Supabase Postgres, and
+            this page reads them via the Supabase REST API. Source code:
             <a href="https://github.com/shreykv" target="_blank" rel="noopener" style="color:var(--accent)">github.com/shreykv</a>.
           </p>
         </div>
