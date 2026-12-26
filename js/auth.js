@@ -389,51 +389,6 @@ class Auth {
     }
   }
 
-  // ==========================================================================
-  // Legacy Method Support (for backward compatibility during migration)
-  // ==========================================================================
-
-  // This allows gradual migration - old code using password can still work
-  // until fully migrated to Supabase
-  authenticate(password) {
-    console.warn('Legacy authenticate() called. Please migrate to signIn(email, password)');
-    
-    // If Supabase is enabled, this shouldn't be used
-    if (this.isSupabaseEnabled()) {
-      return {
-        success: false,
-        error: 'Please use email and password to sign in.'
-      };
-    }
-    
-    // Legacy fallback (not recommended - for migration period only)
-    const legacyPassword = 'personal2024';
-    
-    if (this.isLockedOut()) {
-      return {
-        success: false,
-        error: 'Too many failed attempts. Please try again later.'
-      };
-    }
-
-    if (password === legacyPassword) {
-      sessionStorage.setItem(this.sessionKey, JSON.stringify({
-        authenticated: true,
-        timestamp: Date.now()
-      }));
-      localStorage.removeItem(this.attemptsKey);
-      return { success: true };
-    } else {
-      this.recordFailedAttempt();
-      const attempts = this.getFailedAttempts();
-      const remaining = this.maxAttempts - attempts;
-      return {
-        success: false,
-        error: `Incorrect password. ${remaining} attempt(s) remaining.`
-      };
-    }
-  }
-
   requireAuth() {
     if (!this.isAuthenticatedSync()) {
       if (window.location.pathname !== '/personal.html' && 

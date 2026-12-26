@@ -166,9 +166,8 @@ button:disabled { cursor: default; }
   var rest = pd.backend.url.replace(/\/+$/, '') + '/rest/v1/';
   var $ = function (id) { return document.getElementById(id); };
 
-  function api(method, endpoint, body, prefer) {
+  function api(method, endpoint, body) {
     var headers = { apikey: pd.backend.anonKey, authorization: 'Bearer ' + pd.backend.anonKey, 'content-type': 'application/json' };
-    if (prefer) headers.prefer = prefer;
     return fetch(rest + endpoint, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' })
       .catch(function () { throw { kind: 'offline' }; })
       .then(function (r) {
@@ -250,8 +249,8 @@ button:disabled { cursor: default; }
 
   function claim(trip, triesLeft) {
     var c = pd.newCode();
-    // Inserting the crawl's details is what claims the code; a taken code comes back as a conflict.
-    return api('POST', 'goofproof_docs', { board: c.toLowerCase(), col: 'meta', id: 'trip', data: trip }, 'return=minimal')
+    // Saving the crawl's details is what claims the code; a taken code comes back as a conflict.
+    return api('POST', 'rpc/goofproof_create', { p_board: c.toLowerCase(), p_data: trip })
       .then(function () { return c; })
       .catch(function (e) { if (e && e.kind === 'taken' && triesLeft > 0) return claim(trip, triesLeft - 1); throw e; });
   }

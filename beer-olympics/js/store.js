@@ -92,11 +92,9 @@
       var i = path.lastIndexOf('/');
       return { col: path.slice(0, i), id: path.slice(i + 1) };
     }
-    function eq(v) { return 'eq.' + encodeURIComponent(v); }
 
-    async function call(method, endpoint, body, prefer) {
+    async function call(method, endpoint, body) {
       var headers = { apikey: cfg.anonKey, authorization: 'Bearer ' + cfg.anonKey, 'content-type': 'application/json' };
-      if (prefer) headers.prefer = prefer;
       var r;
       try {
         r = await fetch(rest + endpoint, {
@@ -153,7 +151,7 @@
 
     async function set(path, data) {
       var p = split(path);
-      await call('POST', 'olympics_docs?on_conflict=board,col,id', { board: board, col: p.col, id: p.id, data: data }, 'resolution=merge-duplicates,return=minimal');
+      await call('POST', 'rpc/olympics_set', { p_board: board, p_col: p.col, p_id: p.id, p_data: data });
       pull();
     }
     async function update(path, data) {
@@ -164,7 +162,7 @@
     }
     async function del(path) {
       var p = split(path);
-      await call('DELETE', 'olympics_docs?board=' + eq(board) + '&col=' + eq(p.col) + '&id=' + eq(p.id), undefined, 'return=minimal');
+      await call('POST', 'rpc/olympics_delete', { p_board: board, p_col: p.col, p_id: p.id });
       pull();
     }
 

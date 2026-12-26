@@ -1,5 +1,5 @@
 /* Beer Olympics: shared settings for landing + board.
-   Anon key is public by design; olympics_docs RLS decides access. */
+   Anon key is public by design; the olympics_* database functions need a board's code. */
 (function () {
   var BACKEND = {
     url: 'https://wxdlgovtibygpigrleux.supabase.co',

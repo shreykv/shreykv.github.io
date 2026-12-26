@@ -142,7 +142,7 @@ GitHub Pages doesn't support client-side routing by default. Solutions:
 
 ### Password Not Working
 
-- Check that the password in `js/auth.js` matches what you're entering
+- Sign in with your Supabase email and password, or use the reset link on the sign-in form
 - Clear browser localStorage/sessionStorage if needed
 - Check browser console for errors
 

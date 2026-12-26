@@ -120,6 +120,4 @@ If you prefer not to use Git:
 
 ## Security Note
 
-Remember to change the default password in `js/auth.js` before deploying:
-- Default password: `personal2024`
-- Change it to something secure before going live
+Sign-in for the personal page is handled by Supabase, so there is no password in the code. Never commit passwords, the Supabase `service_role` key or other API keys: this repository is public.

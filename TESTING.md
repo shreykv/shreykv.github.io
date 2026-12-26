@@ -60,7 +60,7 @@ npx http-server -p 8000 -o
 
 ### Personal Access Page
 - [ ] Password protection works
-- [ ] Default password: `personal2024` (check `js/auth.js` to verify)
+- [ ] Signing in with your Supabase email and password works
 - [ ] Login/logout functions correctly
 - [ ] Navigation between mini sites works
 

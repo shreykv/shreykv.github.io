@@ -6869,7 +6869,7 @@ function HttpStore(base, pollMs) {
     del: path => write('delete', path),
   };
 }
-/* Shared Supabase store: the same contract as HttpStore, backed by the goofproof_docs table and its two functions. */
+/* Shared Supabase store: the same contract as HttpStore, backed by the goofproof_* database functions, which all need the board's code. */
 function SupabaseStore(cfg, pollMs) {
   const watchers = new Map();
   const rest = cfg.url.replace(/\/+$/, '') + '/rest/v1/';
@@ -6879,10 +6879,8 @@ function SupabaseStore(cfg, pollMs) {
   const tell = () => watchers.forEach((set, col) => { const l = list(col); set.forEach(next => next(l, {})); });
   const health = ok => dataStore.set({ syncOffline: !ok });
   const split = path => { const i = path.lastIndexOf('/'); return { col: path.slice(0, i), id: path.slice(i + 1) }; };
-  const eq = v => 'eq.' + encodeURIComponent(v);
-  async function call(method, endpoint, body, prefer) {
+  async function call(method, endpoint, body) {
     const headers = { apikey: cfg.anonKey, authorization: 'Bearer ' + cfg.anonKey, 'content-type': 'application/json' };
-    if (prefer) headers.prefer = prefer;
     let r;
     try { r = await fetch(rest + endpoint, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined }); }
     catch (e) { health(false); throw { code: 'unavailable' }; }
@@ -6908,7 +6906,7 @@ function SupabaseStore(cfg, pollMs) {
   }
   async function set(path, data) {
     const { col, id } = split(path);
-    await call('POST', 'goofproof_docs?on_conflict=board,col,id', { board, col, id, data }, 'resolution=merge-duplicates,return=minimal');
+    await call('POST', 'rpc/goofproof_set', { p_board: board, p_col: col, p_id: id, p_data: data });
     pull();
   }
   async function update(path, data) {
@@ -6919,7 +6917,7 @@ function SupabaseStore(cfg, pollMs) {
   }
   async function del(path) {
     const { col, id } = split(path);
-    await call('DELETE', 'goofproof_docs?board=' + eq(board) + '&col=' + eq(col) + '&id=' + eq(id), undefined, 'return=minimal');
+    await call('POST', 'rpc/goofproof_delete', { p_board: board, p_col: col, p_id: id });
     pull();
   }
   const resume = () => { if (!document.hidden) pull(); };

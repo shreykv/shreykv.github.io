@@ -1,5 +1,5 @@
 /* Pour Decisions: shared settings for the landing page and the board.
-   The anon key is public by design; the goofproof_docs table's policies decide what it can do. */
+   The anon key is public by design; the goofproof_* database functions need a board's code. */
 (function () {
   var BACKEND = {
     url: 'https://wxdlgovtibygpigrleux.supabase.co',

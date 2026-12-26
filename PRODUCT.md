@@ -37,7 +37,7 @@ One site, three audiences, one owner (Shrey Vasisht, NC State student).
 ## Capabilities and Constraints
 
 - **Stack:** static HTML, CSS, and vanilla JavaScript served from GitHub Pages (`shreykv.github.io`); no build step. Local dev via `npm start` (`http-server` on port 8000). Pour Decisions' board uses Preact-style `html` templates inside a single `board.html`.
-- **Data:** Supabase for hub auth and sync (with a localStorage fallback and a migration path from localStorage) and for Pour Decisions' shared state (`goofproof_docs` table; the anon key is public by design and row policies govern access).
+- **Data:** Supabase for hub auth and sync (with a localStorage fallback and a migration path from localStorage) and for Pour Decisions' shared state (`goofproof_docs` table; the anon key is public by design, and boards are reachable only through functions that need the crawl's code).
 - **Routing:** the hub uses hash-based client routing (`#/personal/...`) because GitHub Pages has no server routing; `404.html` exists.
 - **Contact form:** static; it opens the visitor's mail client via `mailto:` rather than posting to a service.
 - **Pour Decisions:** no accounts; anyone with a crawl's code can join and log drinks. Codes are six characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Board sections: the board, the crawl, stats, the tab, recap, crew and settings, TV mode. Theme options: device, dark ("After dark"), light ("Daylight").

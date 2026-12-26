@@ -170,9 +170,8 @@ button:disabled { cursor: default; }
   var rest = bo.backend.url.replace(/\/+$/, '') + '/rest/v1/';
   var $ = function (id) { return document.getElementById(id); };
 
-  function api(method, endpoint, body, prefer) {
+  function api(method, endpoint, body) {
     var headers = { apikey: bo.backend.anonKey, authorization: 'Bearer ' + bo.backend.anonKey, 'content-type': 'application/json' };
-    if (prefer) headers.prefer = prefer;
     return fetch(rest + endpoint, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' })
       .catch(function () { throw { kind: 'offline' }; })
       .then(function (r) {
@@ -251,10 +250,7 @@ button:disabled { cursor: default; }
 
   function claim(day, triesLeft) {
     var c = bo.newCode();
-    return api('POST', 'olympics_docs', {
-      board: c.toLowerCase(), col: 'meta', id: 'day',
-      data: day
-    }, 'return=minimal')
+    return api('POST', 'rpc/olympics_create', { p_board: c.toLowerCase(), p_data: day })
       .then(function () { return c; })
       .catch(function (e) { if (e && e.kind === 'taken' && triesLeft > 0) return claim(day, triesLeft - 1); throw e; });
   }
