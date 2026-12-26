@@ -205,6 +205,7 @@
       display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:var(--s-2) var(--s-4);
     }
     .app-foot .link{padding-block:var(--s-2); margin-block:calc(var(--s-2) * -1)}
+    .app-links{display:flex; flex-wrap:wrap; gap:var(--s-2) var(--s-5)}
     .access{color:var(--muted2); font-size:13px}
     .facts{
       margin:var(--s-2) 0 var(--s-3); padding:0;
@@ -416,7 +417,10 @@
             <div><dt>Data</dt><dd>yfinance in, Supabase sync out</dd></div>
           </dl>
           <div class="app-foot">
-            <a class="link" href="personal.html#/personal/screener">Open the screener</a>
+            <div class="app-links">
+              <a class="link" href="personal.html#/personal/screener">Open the screener</a>
+              <a class="link" href="projects/stock-screener.html">Read the case study</a>
+            </div>
             <span class="access">Public, no sign-in</span>
           </div>
         </article>

@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Stock Strategy Screener case study — Shrey Vasisht</title>
+  <meta name="description" content="Why I built a weekly S&amp;P 500 stock screener, how it works, and what broke along the way." />
+  <style>
+    :root{
+      --bg:#070A10; --text:rgba(255,255,255,.92); --muted:rgba(255,255,255,.68); --muted2:rgba(255,255,255,.52);
+      --border:rgba(255,255,255,.12); --accent:#6EE7FF;
+      --r-sm:8px; --r-md:10px; --r-lg:14px; --max:1120px;
+      --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      --ease: cubic-bezier(.25, 1, .5, 1);
+      --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px; --s-6:32px; --s-7:48px; --s-8:64px;
+    }
+    *{box-sizing:border-box}
+    html{color-scheme:dark}
+    body{margin:0; font-family:var(--font); background:var(--bg); color:var(--text); -webkit-font-smoothing:antialiased}
+    ::selection{background:rgba(110,231,255,.28); color:#fff}
+    :focus-visible{outline:2px solid var(--accent); outline-offset:2px; border-radius:var(--r-sm)}
+    a{color:inherit; text-decoration:none}
+    .skip{position:absolute; left:16px; top:-64px; z-index:60; padding:10px 14px; border-radius:var(--r-md); background:var(--accent); color:#071018; font-weight:650}
+    .skip:focus{top:12px}
+    .nav{position:sticky; top:0; z-index:50; backdrop-filter:blur(12px); background:rgba(7,10,16,.86); border-bottom:1px solid var(--border)}
+    .nav-inner{display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; max-width:var(--max); margin:0 auto}
+    .brand{display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:.2px}
+    .logo{display:grid; place-items:center; width:30px; height:30px; border-radius:var(--r-sm); border:1px solid rgba(110,231,255,.5); color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.04em}
+    .nav-links a{padding:8px 12px; border-radius:var(--r-sm); color:var(--muted); font-size:15px; transition:color .18s var(--ease), background-color .18s var(--ease)}
+    .nav-links a:hover{color:var(--text); background:rgba(255,255,255,.05)}
+    .wrap{max-width:var(--max); margin:0 auto; padding:var(--s-7) 24px 24px}
+    h1{margin:0 0 var(--s-4); max-width:22ch; font-size:clamp(32px, 4vw, 48px); font-weight:650; line-height:1.08; letter-spacing:-.02em; text-wrap:balance}
+    .sub{margin:0; max-width:62ch; color:var(--muted); font-size:clamp(16px, 1.6vw, 18px); line-height:1.55}
+    .btn{display:inline-flex; align-items:center; padding:11px 16px; border-radius:var(--r-md); border:1px solid var(--accent); background:var(--accent); color:#071018; font-size:15px; font-weight:650; transition:background-color .18s var(--ease)}
+    .btn:hover{background:#9AEEFF; border-color:#9AEEFF}
+    .cta{margin-top:var(--s-5)}
+    .facts{margin:var(--s-7) 0 0; padding:0; display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:0 var(--s-5); border-top:1px solid var(--border); border-bottom:1px solid var(--border)}
+    .facts div{padding:var(--s-4) 0}
+    .facts dt{color:var(--muted2); font-size:12px}
+    .facts dd{margin:var(--s-1) 0 0; font-size:14px; line-height:1.45}
+    section{padding-top:var(--s-8)}
+    h2{margin:0 0 var(--s-4); font-size:24px; font-weight:600; letter-spacing:-.01em; text-wrap:balance}
+    h3{margin:0; font-size:17px; font-weight:600; line-height:1.4}
+    p, li{color:var(--muted); font-size:16px; line-height:1.65}
+    p{margin:0; max-width:68ch}
+    p + p{margin-top:var(--s-3)}
+    p strong, li strong{color:var(--text); font-weight:600}
+    .link{color:var(--accent); text-underline-offset:3px}
+    .link:hover{text-decoration:underline}
+    .rows{margin-top:var(--s-5); border-top:1px solid var(--border)}
+    .row{display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 2fr); gap:var(--s-2) var(--s-6); padding:var(--s-5) 0; border-bottom:1px solid var(--border)}
+    ul{margin:var(--s-4) 0 0; padding-left:20px; max-width:68ch}
+    li + li{margin-top:var(--s-2)}
+
+    /* Chart */
+    figure{margin:var(--s-6) 0 0; padding:var(--s-5); border:1px solid var(--border); border-radius:var(--r-lg); background:rgba(255,255,255,.03)}
+    .fig-title{font-size:16px; font-weight:600; color:var(--text)}
+    .fig-sub{margin-top:var(--s-1); font-size:14px; line-height:1.5}
+    .plot{position:relative; height:240px; margin:var(--s-6) 0 0 44px}
+    .grid{position:absolute; inset-inline:0; border-top:1px solid rgba(255,255,255,.08)}
+    .grid.base{border-color:rgba(255,255,255,.28)}
+    .grid span{position:absolute; right:100%; top:-9px; padding-right:8px; color:var(--muted2); font-size:12px; line-height:18px; font-variant-numeric:tabular-nums}
+    .limit{position:absolute; inset-inline:0; bottom:10%; border-top:1.5px dashed var(--muted); pointer-events:none}
+    .limit span{position:absolute; left:50%; bottom:5px; padding:0 4px; color:var(--text); font-size:12px; white-space:nowrap}
+    .bars{position:absolute; inset:0; display:flex}
+    .bar{position:relative; flex:1; min-width:0; display:flex; align-items:flex-end; justify-content:center}
+    .bar i{display:block; width:calc(100% - 2px); max-width:24px; min-height:2px; border-radius:4px 4px 0 0; background:rgba(255,255,255,.42)}
+    .bar.over i{background:var(--accent)}
+    .bar.on i{filter:brightness(1.25)}
+    .bar:not(.over).on i{background:rgba(255,255,255,.7)}
+    .bar b{position:absolute; left:50%; transform:translateX(-50%); padding-bottom:3px; color:var(--text); font-size:12px; font-weight:600}
+    .xaxis{display:flex; margin:6px 0 0 44px}
+    .xaxis span{flex:1; min-width:0; position:relative; height:18px}
+    .xaxis em{position:absolute; left:50%; transform:translateX(-50%); font-style:normal; font-size:12px; color:var(--muted2); white-space:nowrap}
+    .tip{position:absolute; z-index:2; bottom:calc(100% - 70px); width:max-content; max-width:210px; padding:8px 10px; border:1px solid rgba(255,255,255,.22); border-radius:var(--r-sm); background:#121722; font-size:13px; line-height:1.45; color:var(--muted); pointer-events:none}
+    .tip strong{display:block; color:var(--text); font-size:15px}
+    .tip[hidden]{display:none}
+    figcaption{margin-top:var(--s-4); max-width:75ch; color:var(--muted); font-size:14px; line-height:1.55}
+    details{margin-top:var(--s-3); font-size:14px}
+    summary{width:max-content; padding:var(--s-1) 0; color:var(--accent); cursor:pointer}
+    table{margin-top:var(--s-2); border-collapse:collapse; font-size:14px}
+    th, td{padding:6px 20px 6px 0; border-bottom:1px solid var(--border); text-align:left; font-weight:400; color:var(--muted)}
+    thead th{color:var(--muted2); font-size:12px}
+    td.n{text-align:right; font-variant-numeric:tabular-nums}
+
+    .footer{margin-top:var(--s-8); padding:var(--s-5) 0 var(--s-4); border-top:1px solid var(--border); display:flex; justify-content:space-between; gap:14px; flex-wrap:wrap; color:var(--muted2); font-size:14px}
+    @media (max-width:760px){
+      .facts{grid-template-columns:repeat(2, minmax(0, 1fr))}
+      .facts div{padding:var(--s-3) 0}
+      .row{grid-template-columns:minmax(0, 1fr)}
+      figure{padding:var(--s-4)}
+      .plot, .xaxis{margin-left:36px}
+      .xaxis .wide{display:none}
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the case study</a>
+  <div class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="../index.html"><span class="logo" aria-hidden="true">SV</span><span>Shrey Vasisht</span></a>
+      <div class="nav-links"><a href="../index.html#portfolio">Portfolio</a></div>
+    </div>
+  </div>
+
+  <main id="main" class="wrap">
+    <h1>Can I beat the S&amp;P 500?</h1>
+    <p class="sub">I built a stock screener that checks the stocks in the S&amp;P 500 weekly against various strategies and tracks how the ones that pass do against the index. This is why I started it and what has broken (so far).</p>
+    <div class="cta"><a class="btn" href="../personal.html#/personal/screener">Open the screener</a></div>
+
+    <dl class="facts">
+      <div><dt>What it is</dt><dd>Personal project, collecting data since May 2026</dd></div>
+      <div><dt>Coverage</dt><dd>503 S&amp;P 500 stocks, ten strategies, weekly</dd></div>
+      <div><dt>Data</dt><dd>Yahoo Finance and SEC filings</dd></div>
+      <div><dt>Built with</dt><dd>Python, SQLite, Supabase, GitHub Actions, plain JavaScript</dd></div>
+    </dl>
+
+    <section>
+      <h2>Why I started</h2>
+      <p>I’m very into stocks and the finance world. Like many of my friends and family, I used to pick stocks based on familiarity and good metrics, with no real data behind those choices. In July 2025, I started recording the state of a stock after I bought it, along with my rationale for buying it. I wanted to identify which metrics were worth a deeper look and what news was influencing my decisions.</p>
+      <p>That started this journey. I began looking at trading fundamentals and different strategies I could test over time, which led to this screener. That said, all of this is meaningless if I can’t do one thing: beat the S&amp;P 500’s CAGR of about 10%.</p>
+    </section>
+
+    <section>
+      <h2>Planning it</h2>
+      <p>As with any big project, I spent SO much of my time planning. Two things influenced it heavily: do it right, and spend as little as possible. I didn’t want to pay for a monthly subscription that gave me partial access to a freemium product and always have to keep an eye on my API usage.</p>
+      <p>But I also didn’t want to waste time on a homemade solution I’d have to fix every other week because the data collection script failed, a website changed how it displays data, or the dashboard didn’t update properly.</p>
+      <p>Failing fast helped a lot here. I started with the free plan from Financial Modeling Prep, a stock data service. They had retired the older version of the service I tried first, and the newer one wanted a paid plan for the numbers I needed. That was the partial access I was trying to avoid, so I dropped it after five requests. By the next day I was collecting data with yfinance, a free Python library that pulls from Yahoo Finance.</p>
+      <p>What I have now is a Python program that pulls free data from Yahoo Finance and the SEC, runs the strategies, and sends the results to this site. You can look up any stock it covers or build your own strategy with the same data.</p>
+    </section>
+
+    <section>
+      <h2>What broke</h2>
+      <p>The first problem showed up in May. My first four runs only saved 99 stocks when there should have been about 500. I assumed Yahoo was limiting how much I could download, so I built in retries. I also had the screener report how many stocks it got out of how many it asked for, and that came back as 99 out of 100. It had never asked for 500.</p>
+      <p>It turned out Wikipedia was blocking my request for the list of S&amp;P 500 companies, so the screener was falling back on a short list I had in the code. Once I fixed that, it went from 99 stocks to 503. The retries weren’t the answer, but I kept them because they’re still useful.</p>
+      <p>Then in December, I ran into exactly the kind of problem I was trying to avoid. On December 14, 2026, Yahoo stopped including the “Total Revenue” line my code was reading, so five-year sales growth went blank for all 503 stocks. I also had a bug where a rule I’d marked as optional was treated as required, which meant any stock with a blank got thrown out. Two of the three strategies I had at the time dropped to zero stocks. The third had already been empty for months because the code was looking for a number under the wrong name.</p>
+      <p>The site didn’t show any of this at first, but only because that week’s upload happened to fail with a server error. The next week the upload went through, so on December 21 the site published an empty screener and the log said it was done.</p>
+      <p>Looking into that turned up three more problems:</p>
+      <div class="rows">
+        <div class="row">
+          <h3>KLA’s stock split</h3>
+          <p>KLA was saved at $2,076.16 on June 3 and $213.11 on June 4. The stock had split 10 for 1, but the older prices were never adjusted, so my performance chart counted it as a 90% loss. The whole price history now gets downloaded again every week so all the prices line up.</p>
+        </div>
+        <div class="row">
+          <h3>Berkshire Hathaway’s price-to-book</h3>
+          <p>Yahoo mixes up Berkshire’s two share classes, so its price-to-book came through as 0.001 when it should be about 1.6. That put it in the Deep Value strategy every single week. I corrected the number and recalculated the past weeks.</p>
+        </div>
+        <div class="row">
+          <h3>Five-year growth</h3>
+          <div>
+            <p>Yahoo only gives you four annual reports, so my “five-year” growth was really about three years. For 500 of the 503 stocks, the three-year and five-year sales numbers were identical.</p>
+            <p>Growth now comes from the companies’ SEC filings. When I switched, 452 stocks had five years that could be compared, and I left the rest blank. Of those 452, 438 matched a number in the filings directly, nine held up when checked by hand, and five couldn’t be checked either way.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Catching bad data</h2>
+      <p>Every week now gets compared with the last good one before it goes on the site. It’s held back if:</p>
+      <ul>
+        <li>a number the strategies use goes blank for more than 10% of stocks, or is missing for more than 40%</li>
+        <li>a typical value doubles or halves, which usually means the units changed</li>
+        <li>more than 5% of the stocks are missing</li>
+      </ul>
+      <p style="margin-top:16px">When that happens, it waits two minutes and asks again for the stocks that were affected. If that doesn’t fix it, the site stays on the last good week and shows a note explaining why.</p>
+
+      <figure>
+        <p class="fig-title">Four of 21 runs lost a number the rules depend on</p>
+        <p class="fig-sub">Share of stocks where the worst-affected number went blank since the last good run, June to December 2026</p>
+        <div class="plot" id="plot" role="img" tabindex="0" aria-label="Bar chart of 21 runs. Four are above the 10% limit: June 22 at 14%, July 30 at 22%, and December 14 and 21 at 100%. The rest are below 8%. Use the left and right arrow keys to read each run, or open the table below.">
+          <div class="grid" style="top:0"><span>100%</span></div>
+          <div class="grid" style="top:50%"><span>50%</span></div>
+          <div class="grid base" style="top:100%"><span>0%</span></div>
+          <div class="bars" id="bars"></div>
+          <div class="limit"><span>Limit: 10%</span></div>
+          <div class="tip" id="tip" hidden></div>
+        </div>
+        <div class="xaxis" id="xaxis" aria-hidden="true"></div>
+        <figcaption>This is the data as it first came in, before I fixed anything. I picked the 10% limit after looking at this history, so it fits these weeks well. It could still miss something new.</figcaption>
+        <details>
+          <summary>Show as a table</summary>
+          <table><thead><tr><th scope="col">Run</th><th scope="col">Worst-affected number</th><th scope="col">Went blank</th></tr></thead><tbody id="rows"></tbody></table>
+        </details>
+      </figure>
+    </section>
+
+    <section>
+      <h2>Running it every week</h2>
+      <p>This used to run on my laptop, which left gaps of up to three weeks in the data. It’s now scheduled on GitHub Actions for Mondays before the market opens, and it tries again on Tuesday and Wednesday if Monday fails. The first full run there took about four minutes.</p>
+      <p>The history is saved in a SQLite database with the last four copies kept as backups. The results go to Supabase, and the site reads them from there.</p>
+    </section>
+
+    <section>
+      <h2>Am I beating the S&amp;P 500?</h2>
+      <p>It’s too early to say. As of December 25, 2026, six of the ten strategies were ahead of the S&amp;P 500 since June 1 and four were behind. That’s less than seven months, and almost all of it is a backtest, meaning past weeks were re-run with the current rules. Two of the six, Deep Value and Defensive Value, had only held six and three stocks.</p>
+      <p>The returns also don’t include trading costs or taxes, and none of this is financial advice.</p>
+    </section>
+
+    <section>
+      <h2>Credits</h2>
+      <p><strong>Strategies:</strong> the ten strategies and their thresholds are modeled on the lists <a class="link" href="https://www.hellostocks.ai/superinvestor/strategies" target="_blank" rel="noopener">HelloStocks</a> publishes. The engine, the data checks and this site were built separately, and HelloStocks has no connection to the project.</p>
+      <p><strong>Code:</strong> I decided what to build and what went live. Claude Code, an AI coding assistant, wrote much of the code for the December 2026 rebuild.</p>
+    </section>
+
+    <footer class="footer">
+      <span>Shrey Vasisht</span>
+      <a class="link" href="../index.html#portfolio">Back to portfolio</a>
+    </footer>
+  </main>
+
+  <script>
+    (function(){
+      // [date, metric, % of stocks that lost it]
+      const runs = [
+        ['Jun 3','One-year earnings growth',0.2],['Jun 3 (second run)','One-year earnings growth',0.7],['Jun 15','Five-year earnings growth',2.5],
+        ['Jun 22','Dividend yield',14.3],['Jul 10','Five-year earnings growth',4.1],['Jul 30','Price-to-sales',21.7],
+        ['Aug 17','Five-year earnings growth',7.7],['Aug 24','Five-year earnings growth',4.0],['Sep 10','Five-year sales growth',3.8],
+        ['Sep 28','Five-year sales growth',1.5],['Oct 6','Free cash flow',0.2],['Oct 27','Five-year earnings growth',4.5],
+        ['Oct 29','Free cash flow',4.8],['Nov 10','Five-year earnings growth',7.1],['Nov 16','Five-year earnings growth',3.9],
+        ['Nov 23','Five-year earnings growth',6.4],['Nov 30','PEG ratio',2.2],['Dec 7','One-year earnings growth',0.4],
+        ['Dec 14','Five-year sales growth',100],['Dec 21','Five-year sales growth',100],['Dec 23','PEG ratio',4.5]
+      ];
+      const LIMIT = 10;
+      const ticks = {0:'Jun', 4:'Jul', 6:'Aug', 8:'Sep', 10:'Oct', 13:'Nov', 17:'Dec'};
+      const labels = {3:'14%', 5:'22%', 18:'100%', 19:'100%'};
+      const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+      const plot = document.getElementById('plot'), bars = document.getElementById('bars'), tip = document.getElementById('tip');
+      const axis = document.getElementById('xaxis'), body = document.getElementById('rows');
+      const show = v => (v === 100 ? '100' : v.toFixed(1)) + '%';
+
+      runs.forEach(([date, metric, v], i) => {
+        const bar = el('div', 'bar' + (v > LIMIT ? ' over' : '')), fill = el('i');
+        fill.style.height = v + '%';
+        bar.append(fill);
+        if (labels[i] && i !== 19){ const b = el('b', '', labels[i]); b.style.bottom = v + '%'; if (i === 18) b.style.left = '100%'; bar.append(b); }
+        bar.addEventListener('pointerenter', () => select(i));
+        bars.append(bar);
+        const t = el('span'); if (ticks[i]) t.append(el('em', i === 6 || i === 10 ? 'wide' : '', ticks[i])); axis.append(t);
+        const tr = el('tr'); tr.append(el('td', '', date), el('td', '', metric), el('td', 'n', show(v))); body.append(tr);
+      });
+
+      let current = -1;
+      function select(i){
+        if (current >= 0) bars.children[current].classList.remove('on');
+        current = i;
+        tip.hidden = i < 0;
+        if (i < 0) return;
+        const [date, metric, v] = runs[i], bar = bars.children[i];
+        bar.classList.add('on');
+        tip.replaceChildren(el('strong', '', show(v)), el('span', '', metric + ', ' + date + (v > LIMIT ? '. Over the limit' : '')));
+        const mid = bar.offsetLeft + bar.offsetWidth / 2, w = tip.offsetWidth;
+        tip.style.left = Math.max(-36, Math.min(plot.clientWidth - w, i > runs.length / 2 ? mid - w - 14 : mid + 14)) + 'px';
+      }
+      plot.addEventListener('pointerleave', () => select(-1));
+      plot.addEventListener('blur', () => select(-1));
+      plot.addEventListener('keydown', e => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (step){ e.preventDefault(); select(Math.max(0, Math.min(runs.length - 1, current < 0 ? 0 : current + step))); }
+        if (e.key === 'Escape') select(-1);
+      });
+    })();
+  </script>
+</body>
+</html>
