@@ -374,7 +374,16 @@ class Screener {
             strategy's rules. A stock <strong>qualifies</strong> when it passes every
             rule. Stocks that miss exactly one are listed as <strong>near misses</strong>,
             with the missed rule marked. Missing data counts as a miss. If too much of a
-            week's data is missing, that week is held back instead of published.
+            week's data is missing, or a figure suddenly seems to measure something else,
+            that week is held back instead of published.
+          </p>
+          <p class="muted">
+            <strong>PEG changed in November 2026.</strong> PEG is P/E divided by yearly
+            earnings growth. Through the November 23 update, Yahoo's figure used analysts'
+            growth forecasts. Since November 30, it appears to use actual growth over the
+            past five years. That changed the picks for Lower Risk, Balanced Risk, High
+            Growth and Growth at a Reasonable Price, so their results from before and
+            after the change aren't directly comparable.
           </p>
           <p class="muted">
             The screener engine is a Python program that GitHub Actions runs every week,
@@ -403,7 +412,7 @@ class Screener {
     const shown = this.formatDate(new Date(latest.createdAt));
     let text = '';
     if (this.heldBack) {
-      text = `The ${this.formatDate(new Date(this.heldBack.createdAt))} update was held back because its source data looked incomplete. The latest reliable results are from ${shown}.`;
+      text = `The ${this.formatDate(new Date(this.heldBack.createdAt))} update was held back because its source data looked incomplete or inconsistent. The latest reliable results are from ${shown}.`;
     } else if (days > Screener.STALE_AFTER_DAYS) {
       text = `The weekly update is late. These results are ${days} days old.`;
     }

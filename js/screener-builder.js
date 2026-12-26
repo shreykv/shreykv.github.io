@@ -141,7 +141,7 @@ const screenerBuilder = {
         <button type="button" class="btn" data-copy>Copy link</button>
       </div>
       <div data-results></div>
-      <p class="muted screener-stock__note">Missing data counts as a miss. “Below” rules on P/E and other price ratios skip negative values, because a loss-making company isn’t cheap. ${ScreenerStocks.GROWTH_NOTE}</p>
+      <p class="muted screener-stock__note">Missing data counts as a miss. “Below” rules on P/E and other price ratios skip negative values, because a loss-making company isn’t cheap. ${ScreenerStocks.GROWTH_NOTE} ${ScreenerStocks.PEG_NOTE}</p>
       <p class="screener-disclaimer">For educational and personal interest only. Not financial advice. These are this week’s matches, not a test of how the rules would have performed.</p>`;
     this.bind(body);
     this.renderForm();

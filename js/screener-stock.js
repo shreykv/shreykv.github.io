@@ -37,6 +37,8 @@ const ScreenerStocks = {
 
   GROWTH_NOTE: '5Y growth comes from SEC filings. It’s left blank for companies without five comparable years, such as recent listings and some that sold or spun off a business.',
 
+  PEG_NOTE: 'PEG comes from Yahoo. Since November 30, 2026, it appears to use earnings growth over the past five years instead of analysts’ forecasts.',
+
   _stocks: null,
 
   // Shared by every screener page. A failed load isn't remembered.
@@ -277,7 +279,7 @@ const screenerStockPage = {
           ${body}
         </table>
       </div>
-      <p class="muted screener-stock__note">Compared with ${peers.length - 1} other S&amp;P 500 companies in the sector. Higher isn’t always better: a high P/E means a more expensive stock. ${ScreenerStocks.GROWTH_NOTE}</p>`;
+      <p class="muted screener-stock__note">Compared with ${peers.length - 1} other S&amp;P 500 companies in the sector. Higher isn’t always better: a high P/E means a more expensive stock. ${ScreenerStocks.GROWTH_NOTE} ${ScreenerStocks.PEG_NOTE}</p>`;
   },
 
   priceHtml(stock, prices) {
