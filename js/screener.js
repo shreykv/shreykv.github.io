@@ -378,12 +378,11 @@ class Screener {
             that week is held back instead of published.
           </p>
           <p class="muted">
-            <strong>PEG changed in November 2026.</strong> PEG is P/E divided by yearly
-            earnings growth. Through the November 23 update, Yahoo's figure used analysts'
-            growth forecasts. Since November 30, it appears to use actual growth over the
-            past five years. That changed the picks for Lower Risk, Balanced Risk, High
-            Growth and Growth at a Reasonable Price, so their results from before and
-            after the change aren't directly comparable.
+            <strong>PEG uses five-year forecasts.</strong> It's forward P/E (price divided by
+            expected earnings) divided by the yearly earnings growth analysts expect over
+            the next five years. Yahoo stopped using those forecasts after the November 23,
+            2026 update, so later weeks divide the current forward P/E by the growth rates
+            Yahoo's PEG implied then. Stocks without a saved growth rate miss the PEG rule.
           </p>
           <p class="muted">
             The screener engine is a Python program that GitHub Actions runs every week,

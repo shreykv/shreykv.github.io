@@ -23,7 +23,7 @@
   const PRICE_LOOKBACK_DAYS = 5;
   const FEATURED = ['lower_risk', 'balanced_risk', 'buffett'];
   // Weeks before this were re-run later with the current rules.
-  const LIVE_SINCE = '2026-12-24';
+  const LIVE_SINCE = '2027-01-04';
 
   const isoDay = v => String(v).slice(0, 10);
   const daysBetween = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);

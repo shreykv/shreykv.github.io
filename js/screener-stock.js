@@ -37,7 +37,7 @@ const ScreenerStocks = {
 
   GROWTH_NOTE: '5Y growth comes from SEC filings. It’s left blank for companies without five comparable years, such as recent listings and some that sold or spun off a business.',
 
-  PEG_NOTE: 'PEG comes from Yahoo. Since November 30, 2026, it appears to use earnings growth over the past five years instead of analysts’ forecasts.',
+  PEG_NOTE: 'PEG is forward P/E divided by the growth analysts expect over the next five years. Yahoo no longer provides those forecasts, so the growth rates are the last ones its PEG implied, as of November 23, 2026.',
 
   _stocks: null,
 
